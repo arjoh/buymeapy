@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from buymeapy import Credentials, Item, ShoppingList
+from buymeapy import Credentials, Item, ShoppingList, UpstreamError
 
 pytest.importorskip("textual")
 pytest.importorskip("keyring")
@@ -19,7 +19,7 @@ class ShoppingClient:
         ]
 
     async def items(self, credentials, list_id):
-        return list(self.items_by_list[list_id])
+        return [item.model_copy() for item in self.items_by_list[list_id]]
 
     async def add_item(self, credentials, list_id, name, amount):
         item = Item(id=6, name=name, amount=amount)
@@ -67,5 +67,47 @@ def test_select_add_and_check_items_with_keyboard():
             await pilot.press("space")
             await app.workers.wait_for_complete()
             assert client.items_by_list["2"][0].purchased
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_toggle_updates_before_response_without_reloading_items(fails):
+    from textual.widgets import DataTable
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        save_started = asyncio.Event()
+        finish_save = asyncio.Event()
+        item_reads = []
+
+        class DelayedClient(ShoppingClient):
+            async def items(self, credentials, list_id):
+                item_reads.append(list_id)
+                return await super().items(credentials, list_id)
+
+            async def replace_item(self, *args):
+                save_started.set()
+                await finish_save.wait()
+                if fails:
+                    raise UpstreamError(504, "Buy Me a Pie timed out")
+                await super().replace_item(*args)
+
+        app = ShoppingApp(DelayedClient(), Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("space")
+            await asyncio.wait_for(save_started.wait(), timeout=1)
+            assert table.get_cell("5", "purchased") == "✓"
+            assert not app.items["5"].purchased
+
+            finish_save.set()
+            await app.workers.wait_for_complete()
+            assert table.get_cell("5", "purchased") == ("" if fails else "✓")
+            assert app.items["5"].purchased is not fails
+            assert item_reads == ["1"]
 
     asyncio.run(run())

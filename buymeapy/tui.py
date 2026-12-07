@@ -62,9 +62,9 @@ class ShoppingApp(App):
         lists = self.query_one("#lists", DataTable)
         lists.add_column("List", key="name")
         lists.focus()
-        self.query_one("#items", DataTable).add_columns(
-            "Done", "Item", "Amount"
-        )
+        items = self.query_one("#items", DataTable)
+        items.add_column("Done", key="purchased")
+        items.add_columns("Item", "Amount")
         self.load_lists()
 
     def status(self, message: str = "") -> None:
@@ -190,6 +190,10 @@ class ShoppingApp(App):
             return
         self.busy = True
         list_id = self.list_id
+        purchased = not item.purchased
+        table = self.query_one("#items", DataTable)
+        row = str(item.id)
+        table.update_cell(row, "purchased", "✓" if purchased else "")
         self.status("Updating item…")
         try:
             await self.client.replace_item(
@@ -198,10 +202,13 @@ class ShoppingApp(App):
                 item.id,
                 item.name,
                 item.amount,
-                not item.purchased,
+                purchased,
             )
-            await self.show_items(list_id)
         except UpstreamError as error:
+            table.update_cell(row, "purchased", "✓" if item.purchased else "")
             self.report_error(error)
+        else:
+            item.purchased = purchased
+            self.status()
         finally:
             self.busy = False
