@@ -1,0 +1,38 @@
+
+[project]
+name = "buymeapy"
+version = "0.1.0"
+description = "Unofficial Python client for Buy Me a Pie shopping lists"
+authors = [{ name = "Arjo Hooimeijer" }]
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.14,<4"
+dependencies = ["httpx2>=2.18,<3", "pydantic>=2.12,<3"]
+
+[project.urls]
+Repository = "https://github.com/arjoh/buymeapy"
+
+[tool.poetry.group.dev.dependencies]
+black = "^26.10.1"
+flake8 = "^7.5.0"
+isort = "^9.0.2"
+pre-commit = "^4.7.0"
+pytest = "^9.2.0"
+pytest-mock = "^3.17.0"
+pytest-cov = "^7.1.0"
+
+[build-system]
+requires = ["poetry-core>=2.5,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.black]
+line-length = 79
+target-version = ["py314"]
+
+[tool.isort]
+profile = "black"
+line_length = 79
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=buymeapy --cov-report=term-missing --cov-report=xml"
