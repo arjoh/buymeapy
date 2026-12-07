@@ -1,0 +1,339 @@
+import asyncio
+
+import pytest
+
+from buymeapy import Credentials, Item, ShoppingList, UpstreamError
+
+pytest.importorskip("textual")
+pytest.importorskip("keyring")
+
+
+class ShoppingClient:
+    def __init__(self):
+        self.items_by_list = {"1": [Item(id=5, name="[red]Coffee")], "2": []}
+
+    async def lists(self, credentials):
+        return [
+            ShoppingList(id=1, name="Groceries"),
+            ShoppingList(id=2, name="Tea"),
+        ]
+
+    async def items(self, credentials, list_id):
+        return [item.model_copy() for item in self.items_by_list[list_id]]
+
+    async def add_item(self, credentials, list_id, name, amount):
+        item = Item(id=6, name=name, amount=amount)
+        self.items_by_list[list_id].append(item)
+        return item
+
+    async def replace_item(
+        self, credentials, list_id, item_id, name, amount, purchased
+    ):
+        items = self.items_by_list[list_id]
+        for item in items:
+            if item.id == item_id:
+                item.name = name
+                item.amount = amount
+                item.purchased = purchased
+
+
+def test_select_add_and_check_items_with_keyboard():
+    from textual.widgets import DataTable, Input
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        client = ShoppingClient()
+        saved = []
+        app = ShoppingApp(
+            client,
+            Credentials("test", "0000"),
+            remember=lambda: saved.append(True),
+        )
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            assert app.list_id == "1"
+            assert saved == [True]
+
+            await pilot.press("down")
+            await app.workers.wait_for_complete()
+            assert app.list_id == "2"
+
+            await pilot.press("a")
+            assert app.query_one("#new-item", Input).has_focus
+            await pilot.press("t", "e", "a", "enter")
+            await app.workers.wait_for_complete()
+            assert [item.name for item in client.items_by_list["2"]] == ["tea"]
+
+            app.query_one("#items", DataTable).focus()
+            await pilot.press("space")
+            await app.workers.wait_for_complete()
+            assert client.items_by_list["2"][0].purchased
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_toggle_updates_before_response_without_reloading_items(fails):
+    from textual.widgets import DataTable
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        save_started = asyncio.Event()
+        finish_save = asyncio.Event()
+        item_reads = []
+
+        class DelayedClient(ShoppingClient):
+            async def items(self, credentials, list_id):
+                item_reads.append(list_id)
+                return await super().items(credentials, list_id)
+
+            async def replace_item(self, *args):
+                save_started.set()
+                await finish_save.wait()
+                if fails:
+                    raise UpstreamError(504, "Buy Me a Pie timed out")
+                await super().replace_item(*args)
+
+        app = ShoppingApp(DelayedClient(), Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("space")
+            await asyncio.wait_for(save_started.wait(), timeout=1)
+            assert table.get_cell("5", "purchased") == "✓"
+            assert not app.items["5"].purchased
+
+            finish_save.set()
+            await app.workers.wait_for_complete()
+            assert table.get_cell("5", "purchased") == ("" if fails else "✓")
+            assert app.items["5"].purchased is not fails
+            assert item_reads == ["1"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("undo_first", [False, True])
+def test_checkmarks_queue_while_the_first_write_is_pending(undo_first):
+    from textual.widgets import DataTable
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        save_started = asyncio.Event()
+        finish_first_save = asyncio.Event()
+        next_list_requested = asyncio.Event()
+        writes = []
+
+        class DelayedClient(ShoppingClient):
+            async def items(self, credentials, list_id):
+                if list_id == "2":
+                    next_list_requested.set()
+                return await super().items(credentials, list_id)
+
+            async def replace_item(
+                self, credentials, list_id, item_id, name, amount, purchased
+            ):
+                writes.append((item_id, purchased))
+                if len(writes) == 1:
+                    save_started.set()
+                    await finish_first_save.wait()
+                await super().replace_item(
+                    credentials, list_id, item_id, name, amount, purchased
+                )
+
+        client = DelayedClient()
+        client.items_by_list["1"].append(Item(id=6, name="Tea"))
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+
+            await pilot.press("space")
+            await asyncio.wait_for(save_started.wait(), timeout=1)
+            await pilot.press("down", "space")
+            if undo_first:
+                await pilot.press("up", "space")
+
+            assert table.get_cell("5", "purchased") == (
+                "" if undo_first else "✓"
+            )
+            assert table.get_cell("6", "purchased") == "✓"
+            assert writes == [(5, True)]
+
+            app.query_one("#lists", DataTable).focus()
+            await pilot.press("down")
+            assert not next_list_requested.is_set()
+
+            finish_first_save.set()
+            await asyncio.wait_for(next_list_requested.wait(), timeout=1)
+            await app.workers.wait_for_complete()
+            assert app.list_id == "2"
+            assert writes == [(5, True), (6, True)] + (
+                [(5, False)] if undo_first else []
+            )
+            assert [item.purchased for item in client.items_by_list["1"]] == [
+                not undo_first,
+                True,
+            ]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_edit_item_preserves_checkmark_and_keeps_form_on_failure(fails):
+    from textual.widgets import DataTable, Input
+
+    from buymeapy.tui import EditItemScreen, ShoppingApp
+
+    async def run():
+        writes = []
+
+        class EditingClient(ShoppingClient):
+            async def replace_item(
+                self, credentials, list_id, item_id, name, amount, purchased
+            ):
+                writes.append((list_id, item_id, name, amount, purchased))
+                if fails:
+                    raise UpstreamError(504, "Buy Me a Pie timed out")
+                await super().replace_item(
+                    credentials, list_id, item_id, name, amount, purchased
+                )
+
+        client = EditingClient()
+        client.items_by_list["1"][0].purchased = True
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("e")
+            assert isinstance(app.screen, EditItemScreen)
+            name = app.screen.query_one("#edit-name", Input)
+            amount = app.screen.query_one("#edit-amount", Input)
+            assert name.value == "[red]Coffee"
+            await pilot.press("backspace")
+            assert name.value == "[red]Coffe"
+
+            amount.value = "2 bags"
+            await pilot.press("tab", "end", "backspace")
+            assert amount.value == "2 bag"
+            await pilot.press("shift+tab")
+
+            name.value = " "
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert writes == []
+
+            name.value = "Espresso"
+            amount.value = "2 bags"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert writes == [("1", 5, "Espresso", "2 bags", True)]
+            assert table.get_cell("5", "purchased") == "✓"
+            if fails:
+                assert isinstance(app.screen, EditItemScreen)
+                assert name.value == "Espresso"
+                assert amount.value == "2 bags"
+                assert table.get_cell("5", "name").plain == "[red]Coffee"
+                await pilot.press("escape")
+            else:
+                assert table.get_cell("5", "name").plain == "Espresso"
+                assert table.get_cell("5", "amount").plain == "2 bags"
+            assert not isinstance(app.screen, EditItemScreen)
+
+    asyncio.run(run())
+
+
+def test_rapid_list_navigation_displays_the_latest_list():
+    from textual.widgets import DataTable, Label
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        second_started = asyncio.Event()
+        second_cancelled = asyncio.Event()
+
+        class DelayedClient(ShoppingClient):
+            async def lists(self, credentials):
+                return [
+                    *await super().lists(credentials),
+                    ShoppingList(id=3, name="Fruit"),
+                ]
+
+            async def items(self, credentials, list_id):
+                if list_id == "2":
+                    second_started.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        second_cancelled.set()
+                if list_id == "3":
+                    return [Item(id=7, name="Apples")]
+                return await super().items(credentials, list_id)
+
+        app = ShoppingApp(DelayedClient(), Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            title = app.query_one("#item-title", Label)
+            assert table.get_cell("5", "name").plain == "[red]Coffee"
+
+            await pilot.press("down")
+            await asyncio.wait_for(second_started.wait(), timeout=1)
+            assert "Tea" in str(title.content)
+            assert table.row_count == 0
+
+            await pilot.press("down")
+            await asyncio.wait_for(second_cancelled.wait(), timeout=1)
+            await app.workers.wait_for_complete()
+            assert app.list_id == "3"
+            assert table.get_cell("7", "name").plain == "Apples"
+
+    asyncio.run(run())
+
+
+def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
+    from textual.containers import Vertical
+    from textual.widgets import Button, DataTable, Input
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        app = ShoppingApp(ShoppingClient(), Credentials("test", "0000"))
+        async with app.run_test(size=(100, 26)) as pilot:
+            await app.workers.wait_for_complete()
+            lists = app.query_one("#list-pane", Vertical)
+            items = app.query_one("#item-pane", Vertical)
+            assert lists.region.y == items.region.y
+            assert lists.region.x < items.region.x
+
+            await pilot.resize_terminal(56, 20)
+            assert lists.region.x == items.region.x
+            assert lists.region.y < items.region.y
+            assert app.list_id == "1"
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("e")
+            name = app.screen.query_one("#edit-name", Input)
+            name.value = "Unsaved name"
+            await pilot.resize_terminal(42, 12)
+            assert name.value == "Unsaved name"
+            assert name.has_focus
+            assert (
+                app.screen.query_one("#edit-save", Button).region.height == 1
+            )
+            assert (
+                app.screen.query_one("#edit-cancel", Button).region.height == 1
+            )
+
+            await pilot.press("escape")
+            await pilot.resize_terminal(100, 26)
+            assert lists.region.y == items.region.y
+            assert lists.region.x < items.region.x
+            assert table.get_cell("5", "name").plain == "[red]Coffee"
+
+    asyncio.run(run())
