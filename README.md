@@ -64,7 +64,7 @@ python -m pip install "buymeapy[tui] @ git+https://github.com/arjoh/buymeapy.git
 buymeapy --tui
 ```
 
-Select a shopping list with the arrow keys and Enter. Press Tab to move to its
+Move between shopping lists with the arrow keys to load their items. Press Tab to move to its
 items and Space to check or uncheck the selected item. Press `a` to add an item
 or `e` to edit the selected item's name and amount. Press `r` to refresh and
 Ctrl+Q to quit.

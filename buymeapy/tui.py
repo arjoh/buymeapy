@@ -122,6 +122,7 @@ class ShoppingApp(App):
         self.credentials = credentials
         self.remember = remember
         self.list_id: str | None = None
+        self.selected_list_id: str | None = None
         self.items: dict[str, Item] = {}
         self.pending_checks: dict[str, bool] = {}
         self.busy = False
@@ -165,8 +166,11 @@ class ShoppingApp(App):
     async def load_lists(self) -> None:
         self.busy = True
         self.status("Loading shopping lists…")
+        initial_list_id = None
         try:
             lists = await self.client.lists(self.credentials)
+            initial_list_id = str(lists[0].id) if lists else None
+            self.selected_list_id = initial_list_id
             table = self.query_one("#lists", DataTable)
             table.clear()
             for shopping_list in lists:
@@ -174,8 +178,8 @@ class ShoppingApp(App):
                     Text(shopping_list.name), key=str(shopping_list.id)
                 )
             self.status("" if lists else "No shopping lists")
-            if lists:
-                await self.show_items(str(lists[0].id))
+            if initial_list_id is not None:
+                await self.show_items(initial_list_id)
             if self.remember:
                 try:
                     await asyncio.to_thread(self.remember)
@@ -188,15 +192,22 @@ class ShoppingApp(App):
             self.report_error(error)
         finally:
             self.busy = False
+            self.open_deferred_list(initial_list_id)
 
-    async def show_items(self, list_id: str) -> None:
-        items = await self.client.items(self.credentials, list_id)
-        table = self.query_one("#items", DataTable)
-        row = table.cursor_row if list_id == self.list_id else 0
+    def set_list_title(self, list_id: str) -> None:
         name = self.query_one("#lists", DataTable).get_cell(list_id, "name")
         self.query_one("#item-title", Label).update(
             Text.assemble("Items · ", name)
         )
+
+    async def show_items(
+        self, list_id: str, *, row: int | None = None
+    ) -> None:
+        items = await self.client.items(self.credentials, list_id)
+        table = self.query_one("#items", DataTable)
+        if row is None:
+            row = table.cursor_row if list_id == self.list_id else 0
+        self.set_list_title(list_id)
         self.list_id = list_id
         self.items = {str(item.id): item for item in items}
         table.clear()
@@ -211,30 +222,49 @@ class ShoppingApp(App):
             table.move_cursor(row=min(row, len(items) - 1))
         self.status("" if items else "No items in this list")
 
-    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+    def on_data_table_row_highlighted(
+        self, event: DataTable.RowHighlighted
+    ) -> None:
         if event.data_table.id == "lists" and event.row_key.value is not None:
             self.select_list(event.row_key.value)
 
-    @work
-    async def select_list(self, list_id: str) -> None:
+    def select_list(self, list_id: str, *, refresh: bool = False) -> None:
+        if list_id == self.selected_list_id and not refresh:
+            return
+        self.selected_list_id = list_id
         if self.busy or self.pending_checks:
             return
-        self.busy = True
+
+        table = self.query_one("#items", DataTable)
+        row = table.cursor_row if list_id == self.list_id else 0
+        self.list_id = None
+        self.items.clear()
+        table.clear()
+        self.set_list_title(list_id)
         self.status("Loading items…")
+        self.load_selected_list(list_id, row)
+
+    @work(exclusive=True, group="list-selection")
+    async def load_selected_list(self, list_id: str, row: int) -> None:
         try:
-            await self.show_items(list_id)
+            await self.show_items(list_id, row=row)
         except UpstreamError as error:
             self.report_error(error)
-        finally:
-            self.busy = False
+
+    def open_deferred_list(self, previous_list_id: str | None) -> None:
+        if (
+            self.selected_list_id is not None
+            and self.selected_list_id != previous_list_id
+        ):
+            self.select_list(self.selected_list_id, refresh=True)
 
     def action_refresh_items(self) -> None:
         if self.busy or self.pending_checks:
             return
-        if self.list_id is None:
+        if self.selected_list_id is None:
             self.load_lists()
         else:
-            self.select_list(self.list_id)
+            self.select_list(self.selected_list_id, refresh=True)
 
     def action_focus_add(self) -> None:
         self.query_one("#new-item", Input).focus()
@@ -259,6 +289,7 @@ class ShoppingApp(App):
             self.report_error(error)
         finally:
             self.busy = False
+            self.open_deferred_list(list_id)
 
     def selected_item(self) -> Item | None:
         table = self.query_one("#items", DataTable)
@@ -352,6 +383,7 @@ class ShoppingApp(App):
             self.report_error(last_error)
         else:
             self.status()
+        self.open_deferred_list(list_id)
 
     async def action_quit(self) -> None:
         if self.pending_checks:

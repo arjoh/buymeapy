@@ -55,7 +55,7 @@ def test_select_add_and_check_items_with_keyboard():
             assert app.list_id == "1"
             assert saved == [True]
 
-            await pilot.press("down", "enter")
+            await pilot.press("down")
             await app.workers.wait_for_complete()
             assert app.list_id == "2"
 
@@ -124,9 +124,15 @@ def test_checkmarks_queue_while_the_first_write_is_pending(undo_first):
     async def run():
         save_started = asyncio.Event()
         finish_first_save = asyncio.Event()
+        next_list_requested = asyncio.Event()
         writes = []
 
         class DelayedClient(ShoppingClient):
+            async def items(self, credentials, list_id):
+                if list_id == "2":
+                    next_list_requested.set()
+                return await super().items(credentials, list_id)
+
             async def replace_item(
                 self, credentials, list_id, item_id, name, amount, purchased
             ):
@@ -158,8 +164,14 @@ def test_checkmarks_queue_while_the_first_write_is_pending(undo_first):
             assert table.get_cell("6", "purchased") == "✓"
             assert writes == [(5, True)]
 
+            app.query_one("#lists", DataTable).focus()
+            await pilot.press("down")
+            assert not next_list_requested.is_set()
+
             finish_first_save.set()
+            await asyncio.wait_for(next_list_requested.wait(), timeout=1)
             await app.workers.wait_for_complete()
+            assert app.list_id == "2"
             assert writes == [(5, True), (6, True)] + (
                 [(5, False)] if undo_first else []
             )
@@ -225,5 +237,53 @@ def test_edit_item_preserves_checkmark_and_keeps_form_on_failure(fails):
                 assert table.get_cell("5", "name").plain == "Espresso"
                 assert table.get_cell("5", "amount").plain == "2 bags"
             assert not isinstance(app.screen, EditItemScreen)
+
+    asyncio.run(run())
+
+
+def test_rapid_list_navigation_displays_the_latest_list():
+    from textual.widgets import DataTable, Label
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        second_started = asyncio.Event()
+        second_cancelled = asyncio.Event()
+
+        class DelayedClient(ShoppingClient):
+            async def lists(self, credentials):
+                return [
+                    *await super().lists(credentials),
+                    ShoppingList(id=3, name="Fruit"),
+                ]
+
+            async def items(self, credentials, list_id):
+                if list_id == "2":
+                    second_started.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        second_cancelled.set()
+                if list_id == "3":
+                    return [Item(id=7, name="Apples")]
+                return await super().items(credentials, list_id)
+
+        app = ShoppingApp(DelayedClient(), Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            title = app.query_one("#item-title", Label)
+            assert table.get_cell("5", "name").plain == "[red]Coffee"
+
+            await pilot.press("down")
+            await asyncio.wait_for(second_started.wait(), timeout=1)
+            assert "Tea" in str(title.content)
+            assert table.row_count == 0
+
+            await pilot.press("down")
+            await asyncio.wait_for(second_cancelled.wait(), timeout=1)
+            await app.workers.wait_for_complete()
+            assert app.list_id == "3"
+            assert table.get_cell("7", "name").plain == "Apples"
 
     asyncio.run(run())
