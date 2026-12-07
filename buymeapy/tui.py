@@ -6,7 +6,8 @@ from keyring.errors import KeyringError
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import Resize
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Input, Label, Static
 
@@ -21,11 +22,20 @@ class EditItemScreen(ModalScreen[None]):
         width: 52;
         max-width: 100%;
         height: auto;
-        padding: 1 2;
+        max-height: 100%;
+        padding: 0 1;
         border: round $accent;
         background: $surface;
     }
     #edit-actions, #edit-message { height: auto; }
+    #edit-actions Button {
+        min-width: 0;
+        height: 1;
+        border: none;
+        background: transparent;
+        margin-right: 1;
+    }
+    #edit-actions Button:focus { text-style: reverse; }
     """
     BINDINGS = [("escape", "cancel", "Cancel")]
 
@@ -38,19 +48,29 @@ class EditItemScreen(ModalScreen[None]):
         self.saving = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="edit-item"):
+        with VerticalScroll(id="edit-item"):
             yield Label("Edit item")
             yield Label("Name")
-            yield Input(value=self.item.name, id="edit-name")
+            yield Input(
+                value=self.item.name, id="edit-name", select_on_focus=False
+            )
             yield Label("Amount")
-            yield Input(value=self.item.amount, id="edit-amount")
+            yield Input(
+                value=self.item.amount, id="edit-amount", select_on_focus=False
+            )
             yield Static(id="edit-message", markup=False)
             with Horizontal(id="edit-actions"):
-                yield Button("Save", id="edit-save", variant="primary")
-                yield Button("Cancel", id="edit-cancel")
+                yield Button("Save", id="edit-save", compact=True, flat=True)
+                yield Button(
+                    "Cancel", id="edit-cancel", compact=True, flat=True
+                )
 
     def on_mount(self) -> None:
-        self.query_one("#edit-name", Input).focus()
+        name = self.query_one("#edit-name", Input)
+        amount = self.query_one("#edit-amount", Input)
+        name.cursor_position = len(name.value)
+        amount.cursor_position = len(amount.value)
+        name.focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "edit-save":
@@ -78,7 +98,7 @@ class EditItemScreen(ModalScreen[None]):
             return
 
         self.saving = True
-        form = self.query_one("#edit-item", Vertical)
+        form = self.query_one("#edit-item", VerticalScroll)
         form.disabled = True
         message.update("Saving item…")
         try:
@@ -92,12 +112,20 @@ class EditItemScreen(ModalScreen[None]):
             form.disabled = False
 
 
+class ShoppingPanes(Horizontal):
+    def on_resize(self, event: Resize) -> None:
+        self.set_class(event.size.width < 72, "narrow")
+
+
 class ShoppingApp(App):
-    TITLE = "BuyMeAPy"
+    TITLE = "buymeapy"
     CSS = """
     #panes { height: 1fr; }
     #list-pane { width: 1fr; }
     #item-pane { width: 2fr; }
+    #panes.narrow { layout: vertical; }
+    #panes.narrow > #list-pane { width: 100%; height: 1fr; }
+    #panes.narrow > #item-pane { width: 100%; height: 2fr; }
     DataTable { height: 1fr; }
     #status { height: auto; }
     """
@@ -128,7 +156,7 @@ class ShoppingApp(App):
         self.busy = False
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="panes"):
+        with ShoppingPanes(id="panes"):
             with Vertical(id="list-pane"):
                 yield Label("Shopping lists")
                 yield DataTable(id="lists", cursor_type="row")

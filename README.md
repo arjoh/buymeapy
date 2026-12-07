@@ -1,4 +1,4 @@
-# BuyMeAPy
+# buymeapy
 
 Unofficial Python client for Buy Me a Pie shopping lists. It uses Buy Me a Pie
 credentials directly. The caller manages how those credentials are stored.
@@ -11,7 +11,7 @@ Requires Python 3.14 or newer. During development, install from GitHub.
 python -m pip install git+https://github.com/arjoh/buymeapy.git@develop
 ```
 
-BuyMeAPy provides two clients with the same operations. Use `buymeapy.Client`
+The `buymeapy` package provides two clients with the same operations. Use `buymeapy.Client`
 for synchronous Python code or `buymeapy.aio.Client` with `await` in asynchronous
 Python code.
 

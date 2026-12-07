@@ -215,6 +215,13 @@ def test_edit_item_preserves_checkmark_and_keeps_form_on_failure(fails):
             name = app.screen.query_one("#edit-name", Input)
             amount = app.screen.query_one("#edit-amount", Input)
             assert name.value == "[red]Coffee"
+            await pilot.press("backspace")
+            assert name.value == "[red]Coffe"
+
+            amount.value = "2 bags"
+            await pilot.press("tab", "end", "backspace")
+            assert amount.value == "2 bag"
+            await pilot.press("shift+tab")
 
             name.value = " "
             await pilot.press("enter")
@@ -285,5 +292,48 @@ def test_rapid_list_navigation_displays_the_latest_list():
             await app.workers.wait_for_complete()
             assert app.list_id == "3"
             assert table.get_cell("7", "name").plain == "Apples"
+
+    asyncio.run(run())
+
+
+def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
+    from textual.containers import Vertical
+    from textual.widgets import Button, DataTable, Input
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        app = ShoppingApp(ShoppingClient(), Credentials("test", "0000"))
+        async with app.run_test(size=(100, 26)) as pilot:
+            await app.workers.wait_for_complete()
+            lists = app.query_one("#list-pane", Vertical)
+            items = app.query_one("#item-pane", Vertical)
+            assert lists.region.y == items.region.y
+            assert lists.region.x < items.region.x
+
+            await pilot.resize_terminal(56, 20)
+            assert lists.region.x == items.region.x
+            assert lists.region.y < items.region.y
+            assert app.list_id == "1"
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("e")
+            name = app.screen.query_one("#edit-name", Input)
+            name.value = "Unsaved name"
+            await pilot.resize_terminal(42, 12)
+            assert name.value == "Unsaved name"
+            assert name.has_focus
+            assert (
+                app.screen.query_one("#edit-save", Button).region.height == 1
+            )
+            assert (
+                app.screen.query_one("#edit-cancel", Button).region.height == 1
+            )
+
+            await pilot.press("escape")
+            await pilot.resize_terminal(100, 26)
+            assert lists.region.y == items.region.y
+            assert lists.region.x < items.region.x
+            assert table.get_cell("5", "name").plain == "[red]Coffee"
 
     asyncio.run(run())
