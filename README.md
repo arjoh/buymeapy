@@ -57,6 +57,8 @@ update an item or mark it purchased. Request and response failures raise
 
 ## Terminal UI
 
+![buymeapy terminal UI showing shopping lists and items side by side](docs/tui.webp)
+
 Install the optional dependencies and launch the terminal UI.
 
 ```sh
