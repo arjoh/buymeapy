@@ -11,6 +11,10 @@ Requires Python 3.14 or newer. During development, install from GitHub.
 python -m pip install git+https://github.com/arjoh/buymeapy.git@develop
 ```
 
+BuyMeAPy provides two clients with the same operations. Use `buymeapy.Client`
+for synchronous Python code or `buymeapy.aio.Client` with `await` in asynchronous
+Python code.
+
 ## Synchronous client
 
 ```python
@@ -50,9 +54,6 @@ Both clients expose `lists`, `create_list`, `delete_list`, `items`, `add_item`,
 explicitly verify the account before fetching lists. Use `replace_item()` to
 update an item or mark it purchased. Request and response failures raise
 `UpstreamError`.
-
-Use `buymeapy.aio.Client` when an event loop is already running. The synchronous
-client waits for each operation to finish.
 
 ## Development
 
