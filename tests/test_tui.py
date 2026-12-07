@@ -32,6 +32,8 @@ class ShoppingClient:
         items = self.items_by_list[list_id]
         for item in items:
             if item.id == item_id:
+                item.name = name
+                item.amount = amount
                 item.purchased = purchased
 
 
@@ -165,5 +167,63 @@ def test_checkmarks_queue_while_the_first_write_is_pending(undo_first):
                 not undo_first,
                 True,
             ]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_edit_item_preserves_checkmark_and_keeps_form_on_failure(fails):
+    from textual.widgets import DataTable, Input
+
+    from buymeapy.tui import EditItemScreen, ShoppingApp
+
+    async def run():
+        writes = []
+
+        class EditingClient(ShoppingClient):
+            async def replace_item(
+                self, credentials, list_id, item_id, name, amount, purchased
+            ):
+                writes.append((list_id, item_id, name, amount, purchased))
+                if fails:
+                    raise UpstreamError(504, "Buy Me a Pie timed out")
+                await super().replace_item(
+                    credentials, list_id, item_id, name, amount, purchased
+                )
+
+        client = EditingClient()
+        client.items_by_list["1"][0].purchased = True
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("e")
+            assert isinstance(app.screen, EditItemScreen)
+            name = app.screen.query_one("#edit-name", Input)
+            amount = app.screen.query_one("#edit-amount", Input)
+            assert name.value == "[red]Coffee"
+
+            name.value = " "
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert writes == []
+
+            name.value = "Espresso"
+            amount.value = "2 bags"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert writes == [("1", 5, "Espresso", "2 bags", True)]
+            assert table.get_cell("5", "purchased") == "✓"
+            if fails:
+                assert isinstance(app.screen, EditItemScreen)
+                assert name.value == "Espresso"
+                assert amount.value == "2 bags"
+                assert table.get_cell("5", "name").plain == "[red]Coffee"
+                await pilot.press("escape")
+            else:
+                assert table.get_cell("5", "name").plain == "Espresso"
+                assert table.get_cell("5", "amount").plain == "2 bags"
+            assert not isinstance(app.screen, EditItemScreen)
 
     asyncio.run(run())

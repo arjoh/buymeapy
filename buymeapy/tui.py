@@ -1,15 +1,95 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from functools import partial
 
 from keyring.errors import KeyringError
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import DataTable, Footer, Input, Label, Static
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Footer, Input, Label, Static
 
 from . import Credentials, Item, UpstreamError
 from .aio import Client
+
+
+class EditItemScreen(ModalScreen[None]):
+    DEFAULT_CSS = """
+    EditItemScreen { align: center middle; }
+    #edit-item {
+        width: 52;
+        max-width: 100%;
+        height: auto;
+        padding: 1 2;
+        border: round $accent;
+        background: $surface;
+    }
+    #edit-actions, #edit-message { height: auto; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(
+        self, item: Item, save: Callable[[str, str], Awaitable[None]]
+    ) -> None:
+        super().__init__()
+        self.item = item
+        self.save_item = save
+        self.saving = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="edit-item"):
+            yield Label("Edit item")
+            yield Label("Name")
+            yield Input(value=self.item.name, id="edit-name")
+            yield Label("Amount")
+            yield Input(value=self.item.amount, id="edit-amount")
+            yield Static(id="edit-message", markup=False)
+            with Horizontal(id="edit-actions"):
+                yield Button("Save", id="edit-save", variant="primary")
+                yield Button("Cancel", id="edit-cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#edit-name", Input).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "edit-save":
+            self.save()
+        elif event.button.id == "edit-cancel":
+            self.action_cancel()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.save()
+
+    def action_cancel(self) -> None:
+        if not self.saving:
+            self.dismiss()
+
+    @work
+    async def save(self) -> None:
+        if self.saving:
+            return
+        name = self.query_one("#edit-name", Input).value.strip()
+        amount = self.query_one("#edit-amount", Input).value.strip()
+        message = self.query_one("#edit-message", Static)
+        if not name:
+            message.update("Enter an item name.")
+            self.query_one("#edit-name", Input).focus()
+            return
+
+        self.saving = True
+        form = self.query_one("#edit-item", Vertical)
+        form.disabled = True
+        message.update("Saving item…")
+        try:
+            await self.save_item(name, amount)
+        except UpstreamError as error:
+            message.update(error.detail)
+        else:
+            self.dismiss()
+        finally:
+            self.saving = False
+            form.disabled = False
 
 
 class ShoppingApp(App):
@@ -25,6 +105,7 @@ class ShoppingApp(App):
         ("tab", "focus_next", "Focus"),
         ("space", "toggle_item", "Check item"),
         ("a", "focus_add", "Add item"),
+        ("e", "edit_item", "Edit item"),
         ("r", "refresh_items", "Refresh"),
         ("ctrl+q", "quit", "Quit"),
     ]
@@ -65,7 +146,8 @@ class ShoppingApp(App):
         lists.focus()
         items = self.query_one("#items", DataTable)
         items.add_column("Done", key="purchased")
-        items.add_columns("Item", "Amount")
+        items.add_column("Item", key="name")
+        items.add_column("Amount", key="amount")
         self.load_lists()
 
     def status(self, message: str = "") -> None:
@@ -178,20 +260,57 @@ class ShoppingApp(App):
         finally:
             self.busy = False
 
-    def action_toggle_item(self) -> None:
-        if self.busy or self.list_id is None:
-            return
+    def selected_item(self) -> Item | None:
         table = self.query_one("#items", DataTable)
         if not table.has_focus or not table.row_count:
-            return
+            return None
         row = table.coordinate_to_cell_key(
             table.cursor_coordinate
         ).row_key.value
-        if row is None or row not in self.items:
+        return self.items.get(row) if row is not None else None
+
+    def action_edit_item(self) -> None:
+        if self.busy or self.list_id is None:
             return
+        if self.pending_checks:
+            self.status(
+                "Wait for the checkmarks to finish saving before editing."
+            )
+            return
+        item = self.selected_item()
+        if item is not None:
+            table = self.query_one("#items", DataTable)
+            save = partial(self.save_item_edit, self.list_id, item, table)
+            self.push_screen(EditItemScreen(item, save))
+
+    async def save_item_edit(
+        self,
+        list_id: str,
+        item: Item,
+        table: DataTable,
+        name: str,
+        amount: str,
+    ) -> None:
+        await self.client.replace_item(
+            self.credentials, list_id, item.id, name, amount, item.purchased
+        )
+        item.name = name
+        item.amount = amount
+        row = str(item.id)
+        table.update_cell(row, "name", Text(name), update_width=True)
+        table.update_cell(row, "amount", Text(amount), update_width=True)
+
+    def action_toggle_item(self) -> None:
+        if self.busy or self.list_id is None:
+            return
+        item = self.selected_item()
+        if item is None:
+            return
+        row = str(item.id)
+        table = self.query_one("#items", DataTable)
 
         was_empty = not self.pending_checks
-        purchased = not self.pending_checks.get(row, self.items[row].purchased)
+        purchased = not self.pending_checks.get(row, item.purchased)
         self.pending_checks[row] = purchased
         table.update_cell(row, "purchased", "✓" if purchased else "")
         if was_empty:

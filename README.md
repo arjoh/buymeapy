@@ -65,8 +65,9 @@ buymeapy --tui
 ```
 
 Select a shopping list with the arrow keys and Enter. Press Tab to move to its
-items, Space to check or uncheck the selected item, and `a` to add an item.
-Press `r` to refresh and Ctrl+Q to quit.
+items and Space to check or uncheck the selected item. Press `a` to add an item
+or `e` to edit the selected item's name and amount. Press `r` to refresh and
+Ctrl+Q to quit.
 
 You can save the Buy Me a Pie username and PIN in your system keyring. If the
 keyring is unavailable, you can still use the app for the current session.
