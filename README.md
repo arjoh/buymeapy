@@ -55,6 +55,23 @@ explicitly verify the account before fetching lists. Use `replace_item()` to
 update an item or mark it purchased. Request and response failures raise
 `UpstreamError`.
 
+## Terminal UI
+
+Install the optional dependencies and launch the terminal UI.
+
+```sh
+python -m pip install "buymeapy[tui] @ git+https://github.com/arjoh/buymeapy.git@develop"
+buymeapy --tui
+```
+
+Select a shopping list with the arrow keys and Enter. Press Tab to move to its
+items, Space to check or uncheck the selected item, and `a` to add an item.
+Press `r` to refresh and Ctrl+Q to quit.
+
+You can save the Buy Me a Pie username and PIN in your system keyring. If the
+keyring is unavailable, you can still use the app for the current session.
+Run `buymeapy --tui --login` to enter credentials again.
+
 ## Development
 
 This project uses the
@@ -62,7 +79,7 @@ This project uses the
 
 ```sh
 poetry env use 3.14
-poetry sync
+poetry sync --extras tui
 poetry run pre-commit install
 poetry run pytest
 poetry build
