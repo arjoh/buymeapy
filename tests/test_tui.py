@@ -111,3 +111,59 @@ def test_toggle_updates_before_response_without_reloading_items(fails):
             assert item_reads == ["1"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("undo_first", [False, True])
+def test_checkmarks_queue_while_the_first_write_is_pending(undo_first):
+    from textual.widgets import DataTable
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        save_started = asyncio.Event()
+        finish_first_save = asyncio.Event()
+        writes = []
+
+        class DelayedClient(ShoppingClient):
+            async def replace_item(
+                self, credentials, list_id, item_id, name, amount, purchased
+            ):
+                writes.append((item_id, purchased))
+                if len(writes) == 1:
+                    save_started.set()
+                    await finish_first_save.wait()
+                await super().replace_item(
+                    credentials, list_id, item_id, name, amount, purchased
+                )
+
+        client = DelayedClient()
+        client.items_by_list["1"].append(Item(id=6, name="Tea"))
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+
+            await pilot.press("space")
+            await asyncio.wait_for(save_started.wait(), timeout=1)
+            await pilot.press("down", "space")
+            if undo_first:
+                await pilot.press("up", "space")
+
+            assert table.get_cell("5", "purchased") == (
+                "" if undo_first else "✓"
+            )
+            assert table.get_cell("6", "purchased") == "✓"
+            assert writes == [(5, True)]
+
+            finish_first_save.set()
+            await app.workers.wait_for_complete()
+            assert writes == [(5, True), (6, True)] + (
+                [(5, False)] if undo_first else []
+            )
+            assert [item.purchased for item in client.items_by_list["1"]] == [
+                not undo_first,
+                True,
+            ]
+
+    asyncio.run(run())

@@ -42,6 +42,7 @@ class ShoppingApp(App):
         self.remember = remember
         self.list_id: str | None = None
         self.items: dict[str, Item] = {}
+        self.pending_checks: dict[str, bool] = {}
         self.busy = False
 
     def compose(self) -> ComposeResult:
@@ -134,7 +135,7 @@ class ShoppingApp(App):
 
     @work
     async def select_list(self, list_id: str) -> None:
-        if self.busy:
+        if self.busy or self.pending_checks:
             return
         self.busy = True
         self.status("Loading items…")
@@ -146,7 +147,7 @@ class ShoppingApp(App):
             self.busy = False
 
     def action_refresh_items(self) -> None:
-        if self.busy:
+        if self.busy or self.pending_checks:
             return
         if self.list_id is None:
             self.load_lists()
@@ -162,7 +163,7 @@ class ShoppingApp(App):
 
     @work
     async def add_item(self, name: str, field: Input) -> None:
-        if self.busy or self.list_id is None:
+        if self.busy or self.pending_checks or self.list_id is None:
             return
         self.busy = True
         list_id = self.list_id
@@ -178,37 +179,65 @@ class ShoppingApp(App):
             self.busy = False
 
     def action_toggle_item(self) -> None:
-        table = self.query_one("#items", DataTable)
-        if table.has_focus and table.row_count:
-            key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
-            if key.value in self.items:
-                self.toggle_item(self.items[key.value])
-
-    @work
-    async def toggle_item(self, item: Item) -> None:
         if self.busy or self.list_id is None:
             return
-        self.busy = True
-        list_id = self.list_id
-        purchased = not item.purchased
         table = self.query_one("#items", DataTable)
-        row = str(item.id)
+        if not table.has_focus or not table.row_count:
+            return
+        row = table.coordinate_to_cell_key(
+            table.cursor_coordinate
+        ).row_key.value
+        if row is None or row not in self.items:
+            return
+
+        was_empty = not self.pending_checks
+        purchased = not self.pending_checks.get(row, self.items[row].purchased)
+        self.pending_checks[row] = purchased
         table.update_cell(row, "purchased", "✓" if purchased else "")
-        self.status("Updating item…")
-        try:
-            await self.client.replace_item(
-                self.credentials,
-                list_id,
-                item.id,
-                item.name,
-                item.amount,
-                purchased,
-            )
-        except UpstreamError as error:
-            table.update_cell(row, "purchased", "✓" if item.purchased else "")
-            self.report_error(error)
+        if was_empty:
+            self.status("Saving checkmarks…")
+            self.save_checks(self.list_id)
+
+    @work
+    async def save_checks(self, list_id: str) -> None:
+        table = self.query_one("#items", DataTable)
+        last_error = None
+        while self.pending_checks:
+            row = next(iter(self.pending_checks))
+            purchased = self.pending_checks[row]
+            item = self.items[row]
+            try:
+                await self.client.replace_item(
+                    self.credentials,
+                    list_id,
+                    item.id,
+                    item.name,
+                    item.amount,
+                    purchased,
+                )
+            except UpstreamError as error:
+                last_error = error
+            else:
+                item.purchased = purchased
+
+            desired = self.pending_checks.pop(row)
+            if desired != purchased:
+                # A newer toggle arrived during the write. Keep it queued.
+                self.pending_checks[row] = desired
+            else:
+                table.update_cell(
+                    row, "purchased", "✓" if item.purchased else ""
+                )
+
+        if last_error:
+            self.report_error(last_error)
         else:
-            item.purchased = purchased
             self.status()
-        finally:
-            self.busy = False
+
+    async def action_quit(self) -> None:
+        if self.pending_checks:
+            self.status(
+                "Wait for the checkmarks to finish saving before quitting."
+            )
+        else:
+            await super().action_quit()
