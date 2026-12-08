@@ -11,7 +11,9 @@ def version_at(ref: str) -> tuple[int, int, int]:
         ["git", "show", f"{ref}:pyproject.toml"], text=True
     )
     version = tomllib.loads(project)["project"]["version"]
-    match = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version)
+    match = re.fullmatch(
+        r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version
+    )
     if match is None:
         raise SystemExit("Version must use major.minor.patch.")
     major, minor, patch = match.groups()
@@ -32,7 +34,12 @@ def check_pull_request(event: dict) -> None:
             raise SystemExit(
                 "Release PRs must use this repository's develop branch."
             )
-        if merged_version <= version_at(base["sha"]):
+        # The initial stable baseline contains no package yet.
+        previous_project = subprocess.check_output(
+            ["git", "ls-tree", "--name-only", base["sha"], "pyproject.toml"],
+            text=True,
+        ).strip()
+        if previous_project and merged_version <= version_at(base["sha"]):
             raise SystemExit(
                 "Release version must be higher than the version on main."
             )
