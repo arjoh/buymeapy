@@ -1,14 +1,19 @@
 # buymeapy
 
+[![CI](https://github.com/arjoh/buymeapy/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/arjoh/buymeapy/actions/workflows/ci.yml)
+
 Unofficial Python client for Buy Me a Pie shopping lists. It uses Buy Me a Pie
 credentials directly. The caller manages how those credentials are stored.
+This project is independent of Buy Me a Pie and uses its unofficial upstream
+API, which may change without notice.
 
 ## Install
 
-Requires Python 3.14 or newer. During development, install from GitHub.
+Python 3.14 is the minimum supported version and the version tested in CI.
+Once the first release is available on PyPI, install the library with:
 
 ```sh
-python -m pip install git+https://github.com/arjoh/buymeapy.git@develop
+python -m pip install buymeapy
 ```
 
 The `buymeapy` package provides two clients with the same operations. Use `buymeapy.Client`
@@ -57,12 +62,13 @@ update an item or mark it purchased. Request and response failures raise
 
 ## Terminal UI
 
-![buymeapy terminal UI showing shopping lists and items side by side](docs/tui.png)
+![buymeapy terminal UI showing shopping lists and items side by side](https://raw.githubusercontent.com/arjoh/buymeapy/5e73380318ce4174eeb4ca73add22b80b3bb8e26/docs/tui.png)
 
-Install the optional dependencies and launch the terminal UI.
+Install the `tui` extra from PyPI once the first release is available, then
+launch the terminal UI.
 
 ```sh
-python -m pip install "buymeapy[tui] @ git+https://github.com/arjoh/buymeapy.git@develop"
+python -m pip install "buymeapy[tui]"
 buymeapy --tui
 ```
 
@@ -76,6 +82,14 @@ keyring is unavailable, you can still use the app for the current session.
 Run `buymeapy --tui --login` to enter credentials again.
 
 ## Development
+
+To try the current development branch, install it directly from GitHub.
+
+```sh
+python -m pip install git+https://github.com/arjoh/buymeapy.git@develop
+# Include the optional terminal UI.
+python -m pip install "buymeapy[tui] @ git+https://github.com/arjoh/buymeapy.git@develop"
+```
 
 This project uses the
 [cookiecutter_pymodule template](https://github.com/arjoh/cookiecutter_pymodule).
