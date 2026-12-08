@@ -3,13 +3,13 @@
 ## Development
 
 - Start from `develop` and open a PR into `develop`.
-- Increment the patch version in `pyproject.toml` once per PR relative to the current base. If another PR advances the base version, update your branch and bump from the new version.
+- Normally increment the patch version in `pyproject.toml` for development PRs. CI only requires a valid version on `develop`; parallel PRs may retain the same version and minor or major bumps are allowed.
 - Use Python 3.14 and run the formatting, lint, test, and build checks in CI before asking for review.
 
 ## Stable releases
 
 - `develop` is the default branch. The stable branch `main` starts at the shared initial commit. That baseline precedes the first release.
-- A release PR goes from this repository's `develop` into `main`. Repository owner `arjoh` authorizes the release by reviewing the exact changes and green CI, then merging with **Create a merge commit**. The version comes from `develop`.
+- A release PR goes from this repository's `develop` into `main`. Repository owner `arjoh` authorizes the release by reviewing the exact changes and green CI, then merging with **Create a merge commit**. The merged version must be strictly higher than the version already on `main`; any major, minor or patch increase is accepted. No additional release-specific bump is required.
 - Keep release PRs owner-controlled. Before merging, review the head commit again if `develop` advanced. Any release tag or package publication belongs to the owner-authorized release workflow.
 
 ## GitHub rules
