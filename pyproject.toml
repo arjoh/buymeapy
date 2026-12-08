@@ -1,11 +1,19 @@
 
 [project]
 name = "buymeapy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Unofficial Python client for Buy Me a Pie shopping lists"
 authors = [{ name = "Arjo Hooimeijer" }]
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["buy-me-a-pie", "shopping-list", "api-client", "tui"]
+classifiers = [
+    "Environment :: Console",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
 requires-python = ">=3.14,<4"
 dependencies = ["httpx2>=2.18,<3", "pydantic>=2.12,<3"]
 
@@ -17,6 +25,7 @@ buymeapy = "buymeapy.cli:main"
 
 [project.urls]
 Repository = "https://github.com/arjoh/buymeapy"
+Issues = "https://github.com/arjoh/buymeapy/issues"
 
 [tool.poetry.group.dev.dependencies]
 black = "^26.10.1"
