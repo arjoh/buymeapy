@@ -1,0 +1,72 @@
+name: Development version
+on:
+  pull_request:
+    types: [closed]
+    branches: [develop]
+permissions:
+  contents: read
+concurrency:
+  group: develop-version
+  cancel-in-progress: false
+jobs:
+  bump:
+    if: github.event.pull_request.merged == true && !startsWith(github.event.pull_request.head.ref, 'automation/develop-version-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Determine whether a bump is needed
+        id: version
+        env:
+          MERGED: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import tomllib
+          def version(ref):
+              data = subprocess.check_output(
+                  ["git", "show", f"{ref}:pyproject.toml"], text=True
+              )
+              return tuple(map(int, tomllib.loads(data)["project"]["version"].split(".")))
+          before = version(os.environ["MERGED"] + "^1")
+          merged = version(os.environ["MERGED"])
+          current = version("HEAD")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"needed={'true' if merged <= before and current <= merged else 'false'}", file=out)
+          PY
+      - name: Create app token
+        if: steps.version.outputs.needed == 'true'
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.VERSION_APP_ID }}
+          private-key: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Propose patch version
+        if: steps.version.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          if [ "$(gh pr list --base develop --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("automation/develop-version-"))] | length')" != 0 ]; then
+            echo "An outstanding version bump PR already exists."
+            exit 0
+          fi
+          pipx install poetry==2.5.2
+          poetry version patch
+          git config user.name "development-version[bot]"
+          git config user.email "development-version[bot]@users.noreply.github.com"
+          branch="automation/develop-version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git add pyproject.toml
+          git commit -m "Bump development patch version"
+          git -c "http.https://github.com/.extraheader=" push "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git" HEAD:refs/heads/$branch
+          gh pr create --base develop --head "$branch" --title "Bump development patch version" --body "Automatic Poetry patch bump following a development merge."

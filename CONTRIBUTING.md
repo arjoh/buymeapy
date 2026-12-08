@@ -3,7 +3,7 @@
 ## Development
 
 - Start from `develop` and open a PR into `develop`.
-- Normally increment the patch version in `pyproject.toml` for development PRs. CI only requires a valid version on `develop`; parallel PRs may retain the same version and minor or major bumps are allowed.
+- Do not bump the patch version in ordinary development PRs. CI only requires a valid version on `develop`. After merging, the version workflow proposes a Poetry patch bump if the merge did not increase the version. An explicitly higher major, minor or patch version is preserved. The generated version-only PR is exempt from further bumps.
 - Use Python 3.14 and run the formatting, lint, test, and build checks in CI before asking for review.
 
 ## Stable releases
@@ -23,3 +23,7 @@ The following settings require repository administration:
 3. Before enabling publication, configure a `v*` tag creation ruleset that admits only the approved release identity. Use a separate tag ruleset to deny updates and deletions so the creation exception cannot bypass immutability.
 
 The required `verify` check validates the release PR source and version. Maintainers should review edits to CI and its policy script as part of normal PR review. The branch and tag settings establish repository permissions. Owner review of the exact PR head establishes release authorization, without requiring the owner to approve their own PR in GitHub.
+
+## Automatic development version bumps
+
+The post-merge workflow runs only on `develop`. It uses `poetry version patch` and creates a version-only PR rather than pushing to the protected branch. Configure a dedicated GitHub App with repository contents and pull requests write access, `VERSION_APP_ID` and `VERSION_APP_PRIVATE_KEY` in repository settings, so its PR triggers ordinary CI. The app does not need or receive ruleset bypass. Without these credentials the workflow reports the missing setup. The owner merges the version-only PR after normal checks; auto-merge may be enabled separately if desired. Direct post-merge commits are not permitted by the current ruleset.
