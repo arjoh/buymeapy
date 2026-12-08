@@ -1,0 +1,75 @@
+name: Development version
+on:
+  pull_request:
+    types: [closed]
+    branches: [develop]
+permissions:
+  contents: read
+concurrency:
+  group: develop-version
+  cancel-in-progress: false
+jobs:
+  bump:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Determine whether a bump is needed
+        id: version
+        env:
+          MERGED: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import tomllib
+          def version(ref):
+              data = subprocess.check_output(
+                  ["git", "show", f"{ref}:pyproject.toml"], text=True
+              )
+              return tuple(map(int, tomllib.loads(data)["project"]["version"].split(".")))
+          before = version(os.environ["MERGED"] + "^1")
+          merged = version(os.environ["MERGED"])
+          current = version("HEAD")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"needed={'true' if merged <= before and current <= merged else 'false'}", file=out)
+          PY
+      - name: Verify version app configuration
+        if: steps.version.outputs.needed == 'true'
+        env:
+          APP_ID: ${{ vars.VERSION_APP_ID }}
+          APP_KEY: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo '::error::Configure VERSION_APP_ID and VERSION_APP_PRIVATE_KEY for the dedicated version app.'
+            exit 1
+          fi
+      - name: Create app token
+        if: steps.version.outputs.needed == 'true'
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.VERSION_APP_ID }}
+          private-key: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Commit patch version directly to develop
+        if: steps.version.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          pipx install poetry==2.5.2
+          poetry version patch
+          git config user.name "development-version[bot]"
+          git config user.email "development-version[bot]@users.noreply.github.com"
+          git add pyproject.toml
+          git commit -m "Bump development patch version"
+          git push "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git" HEAD:refs/heads/develop
