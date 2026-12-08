@@ -12,6 +12,7 @@ jobs:
   bump:
     if: github.event.pull_request.merged == true && !startsWith(github.event.pull_request.head.ref, 'automation/develop-version-')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -41,6 +42,16 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print(f"needed={'true' if merged <= before and current <= merged else 'false'}", file=out)
           PY
+      - name: Verify version app configuration
+        if: steps.version.outputs.needed == 'true'
+        env:
+          APP_ID: ${{ vars.VERSION_APP_ID }}
+          APP_KEY: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo '::error::Configure VERSION_APP_ID and VERSION_APP_PRIVATE_KEY for the dedicated version app.'
+            exit 1
+          fi
       - name: Create app token
         if: steps.version.outputs.needed == 'true'
         id: app
@@ -69,4 +80,16 @@ jobs:
           git add pyproject.toml
           git commit -m "Bump development patch version"
           git -c "http.https://github.com/.extraheader=" push "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git" HEAD:refs/heads/$branch
-          gh pr create --base develop --head "$branch" --title "Bump development patch version" --body "Automatic Poetry patch bump following a development merge."
+          pr=$(gh pr create --base develop --head "$branch" --title "Bump development patch version" --body "Automatic Poetry patch bump following a development merge.")
+          head=$(git rev-parse HEAD)
+          # Wait for the ordinary required CI check, then use a normal protected merge.
+          # A new head or an outdated base must never be merged by this workflow.
+          for attempt in $(seq 1 60); do
+            if gh pr checks "$pr" --required; then
+              gh pr merge "$pr" --merge --match-head-commit "$head"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo 'Required checks did not pass; leaving version PR open.' >&2
+          exit 1
