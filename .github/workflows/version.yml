@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   bump:
-    if: github.event.pull_request.merged == true && !startsWith(github.event.pull_request.head.ref, 'automation/develop-version-')
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -60,36 +60,16 @@ jobs:
           app-id: ${{ vars.VERSION_APP_ID }}
           private-key: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
           permission-contents: write
-          permission-pull-requests: write
-      - name: Propose patch version
+      - name: Commit patch version directly to develop
         if: steps.version.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
-          if [ "$(gh pr list --base develop --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("automation/develop-version-"))] | length')" != 0 ]; then
-            echo "An outstanding version bump PR already exists."
-            exit 0
-          fi
           pipx install poetry==2.5.2
           poetry version patch
           git config user.name "development-version[bot]"
           git config user.email "development-version[bot]@users.noreply.github.com"
-          branch="automation/develop-version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          git switch -c "$branch"
           git add pyproject.toml
           git commit -m "Bump development patch version"
-          git -c "http.https://github.com/.extraheader=" push "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git" HEAD:refs/heads/$branch
-          pr=$(gh pr create --base develop --head "$branch" --title "Bump development patch version" --body "Automatic Poetry patch bump following a development merge.")
-          head=$(git rev-parse HEAD)
-          # Wait for the ordinary required CI check, then use a normal protected merge.
-          # A new head or an outdated base must never be merged by this workflow.
-          for attempt in $(seq 1 60); do
-            if gh pr checks "$pr" --required; then
-              gh pr merge "$pr" --merge --match-head-commit "$head"
-              exit 0
-            fi
-            sleep 15
-          done
-          echo 'Required checks did not pass; leaving version PR open.' >&2
-          exit 1
+          git push "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git" HEAD:refs/heads/develop
