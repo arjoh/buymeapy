@@ -11,9 +11,7 @@ def version_at(ref: str) -> tuple[int, int, int]:
         ["git", "show", f"{ref}:pyproject.toml"], text=True
     )
     version = tomllib.loads(project)["project"]["version"]
-    match = re.fullmatch(
-        r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version
-    )
+    match = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version)
     if match is None:
         raise SystemExit("Version must use major.minor.patch.")
     major, minor, patch = match.groups()
