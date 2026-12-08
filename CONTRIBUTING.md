@@ -14,7 +14,7 @@
 
 ## GitHub rules
 
-The active **Protect main and develop** ruleset requires PRs, up-to-date `verify` checks, resolved review threads, and blocks branch deletion and force pushes. Keep these protections. Split the shared ruleset into separate branch-specific rulesets before granting the dedicated version app a bypass on `develop` only. Keep the existing protections and empty bypass list on `main`.
+Require PRs, up-to-date `verify` checks and resolved review threads on both branches. Keep the existing protections and empty bypass list on `main`. On `develop`, enforce branch deletion and force-push protections in their own ruleset with an empty bypass list. Give only the dedicated version app an always-allow bypass for the separate `develop` PR and required-check ruleset.
 
 The following settings require repository administration:
 
@@ -26,8 +26,8 @@ The required `verify` check validates the release PR source and version. Maintai
 
 ## Automatic development version bumps
 
-The post-merge workflow uses `poetry version patch` and commits only `pyproject.toml` directly to `develop`. It never opens a version-only PR or pushes to `main`.
+The workflow compares the versions immediately before and after each merge to `develop`, including squash and rebase merges. If the merge already raised the version, the workflow skips the bump. Otherwise it runs `poetry version patch` and commits only `pyproject.toml` directly to `develop`. The app's own pushes are excluded from version bumping.
 
-Repository administrator setup: install a dedicated GitHub App on this repository with contents write permission only; set `VERSION_APP_ID` and `VERSION_APP_PRIVATE_KEY`. Split the existing shared branch ruleset: retain all main rules with no bypass, retain deletion and non-fast-forward protections on develop without bypass, and put the develop PR and required-check rules in a separate develop-only ruleset with an always-allow bypass for the dedicated version app only. Do not grant the general GitHub Actions identity or the development agent a bypass. Restrict changes to the version workflow through ordinary reviewed PRs. GitHub rulesets cannot restrict the app bypass to a particular file; keep its private key exclusive to the trusted version job. The app-token push triggers normal post-push CI. Never force-push. If a concurrent merge makes the push non-fast-forward, fail safely rather than overwrite changes.
+Repository administrator setup: install the private `buymeapy-development-version` GitHub App only on this repository with Contents read and write permission. Set the Actions variable `VERSION_APP_ID` and secret `VERSION_APP_PRIVATE_KEY`. Do not grant the general GitHub Actions identity or the development agent a bypass. Restrict changes to the version workflow through ordinary reviewed PRs. GitHub rulesets cannot restrict the app bypass to a particular file; keep its private key exclusive to the trusted version job. The app-token push triggers normal post-push CI. The jobs run one at a time. If a merge advances the branch during a bump, the job fetches the latest head and retries with a regular push. Each bump commit records its source merge so reruns cannot apply it twice.
 
 The workflow requires the app and ruleset configuration before it can operate. No exception applies to main or release tags.
