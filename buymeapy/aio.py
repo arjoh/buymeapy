@@ -7,7 +7,9 @@ from pydantic import TypeAdapter, ValidationError
 
 from .models import Credentials, Item, ShoppingList, UpstreamError
 
-BASE_URL = "https://app.buymeapie.com"
+BASE_URL = "https://api.buymeapie.com"
+WEB_ORIGIN = "https://app.buymeapie.com"
+LOGIN_URL = f"{WEB_ORIGIN}/bauth"
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
 
 
@@ -24,17 +26,15 @@ class Client:
 
     @asynccontextmanager
     async def session(
-        self, credentials: Credentials, *, verify_login: bool = True
+        self, credentials: Credentials
     ) -> AsyncIterator[httpx2.AsyncClient]:
         async with httpx2.AsyncClient(
             base_url=BASE_URL,
             auth=(credentials.username, credentials.pin),
-            headers={"Accept": "application/json", "Origin": BASE_URL},
+            headers={"Accept": "application/json", "Origin": WEB_ORIGIN},
             timeout=10,
             transport=self.transport,
         ) as client:
-            if verify_login:
-                await self.request(client, "GET", "/bauth")
             yield client
 
     @staticmethod
@@ -48,11 +48,13 @@ class Client:
             raise UpstreamError(504, "Buy Me a Pie timed out") from None
         except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
-            if status in {401, 403} and path in {"/bauth", "/lists"}:
+            if status == 401 or (
+                status == 403 and path in {LOGIN_URL, "/lists"}
+            ):
                 raise UpstreamError(
                     422, "Buy Me a Pie rejected the account credentials"
                 ) from None
-            if status in {403, 404}:
+            if status in {403, 404} and path != LOGIN_URL:
                 raise UpstreamError(
                     404, "Buy Me a Pie resource not found"
                 ) from None
@@ -70,12 +72,21 @@ class Client:
                 502, "Unexpected Buy Me a Pie response"
             ) from None
 
-    async def lists(
-        self, credentials: Credentials, *, verify_login: bool = False
-    ) -> list[ShoppingList]:
-        async with self.session(
-            credentials, verify_login=verify_login
-        ) as client:
+    async def credentials_are_valid(self, credentials: Credentials) -> bool:
+        """Check credentials explicitly without fetching any shopping data."""
+        async with self.session(credentials) as client:
+            try:
+                response = await self.request(client, "GET", LOGIN_URL)
+            except UpstreamError as error:
+                if error.status_code == 422:
+                    return False
+                raise
+            if response.status_code != 200:
+                raise UpstreamError(502, "Unexpected Buy Me a Pie response")
+            return True
+
+    async def lists(self, credentials: Credentials) -> list[ShoppingList]:
+        async with self.session(credentials) as client:
             return self.parse(
                 await self.request(client, "GET", "/lists"), list[ShoppingList]
             )
