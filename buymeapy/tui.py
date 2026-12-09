@@ -197,6 +197,12 @@ class ShoppingApp(App):
         self.status("Loading shopping lists…")
         initial_list_id = None
         try:
+            if self.remember and not await self.client.credentials_are_valid(
+                self.credentials
+            ):
+                raise UpstreamError(
+                    422, "Buy Me a Pie rejected the account credentials"
+                )
             lists = await self.client.lists(self.credentials)
             initial_list_id = str(lists[0].id) if lists else None
             self.selected_list_id = initial_list_id

@@ -30,10 +30,12 @@ class Client:
     def __init__(self, transport: httpx2.AsyncBaseTransport | None = None):
         self._client = aio.Client(transport)
 
-    def lists(
-        self, credentials: Credentials, *, verify_login: bool = False
-    ) -> list[ShoppingList]:
-        return _run(self._client.lists, credentials, verify_login=verify_login)
+    def credentials_are_valid(self, credentials: Credentials) -> bool:
+        """Check credentials explicitly without fetching any shopping data."""
+        return _run(self._client.credentials_are_valid, credentials)
+
+    def lists(self, credentials: Credentials) -> list[ShoppingList]:
+        return _run(self._client.lists, credentials)
 
     def create_list(self, credentials: Credentials, name: str) -> ShoppingList:
         return _run(self._client.create_list, credentials, name)

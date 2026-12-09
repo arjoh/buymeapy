@@ -43,12 +43,25 @@ def test_select_add_and_check_items_with_keyboard():
     from buymeapy.tui import ShoppingApp
 
     async def run():
-        client = ShoppingClient()
+        validated = []
         saved = []
+
+        class ValidatingClient(ShoppingClient):
+            async def credentials_are_valid(self, credentials):
+                validated.append(credentials)
+                return True
+
+        client = ValidatingClient()
+
+        def save():
+            assert validated == [credentials]
+            saved.append(True)
+
+        credentials = Credentials("test", "0000")
         app = ShoppingApp(
             client,
-            Credentials("test", "0000"),
-            remember=lambda: saved.append(True),
+            credentials,
+            remember=save,
         )
         async with app.run_test() as pilot:
             await app.workers.wait_for_complete()
@@ -69,6 +82,38 @@ def test_select_add_and_check_items_with_keyboard():
             await pilot.press("space")
             await app.workers.wait_for_complete()
             assert client.items_by_list["2"][0].purchased
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_tui_does_not_save_unverified_credentials(unavailable):
+    from textual.widgets import Static
+
+    from buymeapy.tui import ShoppingApp
+
+    class RejectingClient:
+        async def credentials_are_valid(self, credentials):
+            if unavailable:
+                raise UpstreamError(504, "Buy Me a Pie timed out")
+            return False
+
+        async def lists(self, credentials):
+            pytest.fail("The TUI must stop when credential validation fails")
+
+    async def run():
+        saved = []
+        app = ShoppingApp(
+            RejectingClient(),
+            Credentials("test", "0000"),
+            remember=lambda: saved.append(True),
+        )
+        async with app.run_test():
+            await app.workers.wait_for_complete()
+            assert not saved
+            status = app.query_one("#status", Static)
+            expected = "timed out" if unavailable else "rejected"
+            assert expected in str(status.content)
 
     asyncio.run(run())
 

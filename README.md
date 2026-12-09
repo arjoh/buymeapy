@@ -55,10 +55,15 @@ asyncio.run(main(credentials))
 ```
 
 Both clients expose `lists`, `create_list`, `delete_list`, `items`, `add_item`,
-`replace_item`, and `delete_item`. Enable `verify_login=True` on `lists()` to
-explicitly verify the account before fetching lists. Use `replace_item()` to
-update an item or mark it purchased. Request and response failures raise
-`UpstreamError`.
+`replace_item`, and `delete_item`. Each list or item operation sends Basic
+Auth directly to `api.buymeapie.com`. Use `replace_item()` to update an item
+or mark it purchased.
+
+Use `credentials_are_valid(credentials)` for a standalone login check. It
+returns `True` for accepted credentials and `False` for rejected credentials.
+Await the method with the async client. If you previously passed
+`verify_login=True` to `lists()`, call the new method before fetching lists.
+Transport errors and unexpected responses raise `UpstreamError`.
 
 ## Terminal UI
 
@@ -77,8 +82,9 @@ items and Space to check or uncheck the selected item. Press `a` to add an item
 or `e` to edit the selected item's name and amount. Press `r` to refresh and
 Ctrl+Q to quit.
 
-You can save the Buy Me a Pie username and PIN in your system keyring. If the
-keyring is unavailable, you can still use the app for the current session.
+The TUI validates new credentials before saving the username and PIN in your
+system keyring. If the keyring is unavailable, you can still use the app for
+the current session.
 Run `buymeapy --login` to enter credentials again and open the terminal UI.
 
 ## Development
