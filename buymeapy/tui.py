@@ -185,7 +185,8 @@ class ShoppingApp(App):
     def report_error(self, error: UpstreamError) -> None:
         if error.status_code == 422:
             self.status(
-                f"{error.detail}. Restart with --tui --login to sign in again."
+                f"{error.detail}. Restart with buymeapy --login "
+                "to sign in again."
             )
         else:
             self.status(error.detail)

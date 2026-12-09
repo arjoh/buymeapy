@@ -74,7 +74,7 @@ launch the terminal UI.
 
 ```sh
 python -m pip install "buymeapy[tui]"
-buymeapy --tui
+buymeapy
 ```
 
 Move between shopping lists with the arrow keys to load their items. Press Tab to move to its
@@ -85,7 +85,7 @@ Ctrl+Q to quit.
 The TUI validates new credentials before saving the username and PIN in your
 system keyring. If the keyring is unavailable, you can still use the app for
 the current session.
-Run `buymeapy --tui --login` to enter credentials again.
+Run `buymeapy --login` to enter credentials again and open the terminal UI.
 
 ## Development
 
