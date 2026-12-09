@@ -12,19 +12,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Buy Me a Pie terminal client"
     )
-    parser.add_argument(
-        "--tui", action="store_true", help="Open the terminal UI"
-    )
+    # Keep the original invocation working for existing users.
+    parser.add_argument("--tui", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--login", action="store_true", help="Prompt for new credentials"
     )
     args = parser.parse_args()
-    if not args.tui:
-        if args.login:
-            parser.error("--login requires --tui")
-        parser.print_help()
-        return
-
     try:
         import keyring
         from keyring.errors import KeyringError
