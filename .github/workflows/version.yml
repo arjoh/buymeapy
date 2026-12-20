@@ -1,0 +1,87 @@
+name: Development version
+on:
+  push:
+    branches: [develop]
+permissions:
+  contents: read
+jobs:
+  bump:
+    # The protected branch accepts PR merges and the dedicated version app's pushes.
+    if: >-
+      ${{ !github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.sender.login != 'buymeapy-development-version[bot]' }}
+    concurrency:
+      group: develop-version
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Determine whether a bump is needed
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import tomllib
+
+          def version(ref):
+              data = subprocess.check_output(
+                  ["git", "show", f"{ref}:pyproject.toml"], text=True
+              )
+              return tuple(map(int, tomllib.loads(data)["project"]["version"].split(".")))
+
+          needed = version(os.environ["AFTER"]) <= version(os.environ["BEFORE"])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"needed={'true' if needed else 'false'}", file=out)
+          PY
+      - name: Install Poetry
+        if: steps.version.outputs.needed == 'true'
+        run: pipx install poetry==2.5.2
+      - name: Create app token
+        if: steps.version.outputs.needed == 'true'
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.VERSION_APP_ID }}
+          private-key: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Commit patch version directly to develop
+        if: steps.version.outputs.needed == 'true'
+        env:
+          AFTER: ${{ github.event.after }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "buymeapy-development-version[bot]"
+          git config user.email "buymeapy-development-version[bot]@users.noreply.github.com"
+          trailer="Version-Bump-For: $AFTER"
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin refs/heads/develop
+            git reset --hard FETCH_HEAD
+            git merge-base --is-ancestor "$AFTER" HEAD
+
+            if git log --first-parent --fixed-strings --grep="$trailer" -1 --format=%H | grep -q .; then
+              echo "Version bump already applied for $AFTER."
+              exit 0
+            fi
+
+            poetry version patch
+            git add pyproject.toml
+            git commit -m "Bump development patch version" -m "$trailer"
+            if git push "${GITHUB_SERVER_URL/https:\/\//https:\/\/x-access-token:$GH_TOKEN@}/$GITHUB_REPOSITORY.git" HEAD:refs/heads/develop; then
+              exit 0
+            fi
+          done
+          exit 1

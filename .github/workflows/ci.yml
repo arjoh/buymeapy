@@ -1,0 +1,51 @@
+name: CI
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Test the minimum on develop; check every supported version at release.
+        python: ${{ fromJSON((github.base_ref == 'main' || github.ref_name == 'main') && '["3.12","3.13","3.14"]' || '["3.12"]') }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check pull request branch and version
+        if: github.event_name == 'pull_request' && matrix.python == '3.12'
+        run: python .github/check_pr.py
+      - run: pipx install poetry==2.5.2
+      - run: poetry env use "$(command -v python)"
+      - run: poetry check --lock
+      - if: matrix.python == '3.12'
+        run: poetry sync
+      - if: matrix.python == '3.12'
+        run: poetry run buymeapy --help
+      - run: poetry sync --extras tui
+      - if: matrix.python == '3.12'
+        run: poetry run isort --check-only .
+      - if: matrix.python == '3.12'
+        run: poetry run black --check .
+      - if: matrix.python == '3.12'
+        run: poetry run flake8 .
+      - run: poetry run pytest
+
+  verify:
+    runs-on: ubuntu-latest
+    needs: test
+    if: always()
+    steps:
+      - name: Require all selected Python versions to pass
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: test "$RESULT" = success

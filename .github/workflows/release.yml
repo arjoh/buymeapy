@@ -1,0 +1,148 @@
+name: Stable release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: stable-release
+  queue: max
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      version: ${{ steps.authorization.outputs.version }}
+      tag: ${{ steps.authorization.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Require an owner-approved release merge
+        id: authorization
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/release_tools.py authorize
+      - name: Find the existing artifact for this run
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: release-${{ github.sha }}
+        run: |
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$ARTIFACT\" and .expired == false) | .id")
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+      - if: steps.prior.outputs.found != ''
+        uses: actions/download-artifact@v5
+        with:
+          name: release-${{ github.sha }}
+          path: bundle
+      - if: steps.prior.outputs.found == ''
+        run: pipx install poetry==2.5.2
+      - if: steps.prior.outputs.found == ''
+        run: bash .github/build_dist.sh
+      - name: Generate development PR release notes
+        if: steps.prior.outputs.found == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ steps.authorization.outputs.before }}
+          HEAD: ${{ steps.authorization.outputs.develop_head }}
+          TAG: ${{ steps.authorization.outputs.tag }}
+        run: python .github/release_tools.py notes --before "$BEFORE" --head "$HEAD" --tag "$TAG"
+      - if: steps.prior.outputs.found == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.sha }}
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 90
+      - run: cd bundle/dist && sha256sum --check ../SHA256SUMS
+
+  github-draft:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: github-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-${{ github.sha }}
+          path: bundle
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: python .github/github_release.py draft "$TAG"
+
+  pypi:
+    needs: [build, github-draft]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/buymeapy/${{ needs.build.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-${{ github.sha }}
+          path: bundle
+      - name: Check existing PyPI files
+        id: pending
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python .github/release_tools.py prepare-pypi --version "$VERSION"
+      - if: steps.pending.outputs.publish == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: pending/
+      - env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: python .github/release_tools.py verify-pypi --version "$VERSION"
+
+  github-publish:
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    environment: github-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-${{ github.sha }}
+          path: bundle
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python .github/release_tools.py verify-pypi --version "$VERSION"
+          python .github/github_release.py publish "$TAG"
