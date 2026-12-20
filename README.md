@@ -11,7 +11,7 @@ API, which may change without notice.
 
 Python 3.12 is the minimum supported version. Development CI tests Python
 3.12; release CI also tests 3.13 and 3.14. Local development uses Python 3.14.
-Once the first release is available on PyPI, install the library with:
+Install the library from PyPI with:
 
 ```sh
 python -m pip install buymeapy
@@ -70,8 +70,7 @@ Transport errors and unexpected responses raise `UpstreamError`.
 
 ![buymeapy terminal UI showing shopping lists and items side by side](https://raw.githubusercontent.com/arjoh/buymeapy/5e73380318ce4174eeb4ca73add22b80b3bb8e26/docs/tui.png)
 
-Install the `tui` extra from PyPI once the first release is available, then
-launch the terminal UI.
+Install the `tui` extra from PyPI, then launch the terminal UI.
 
 ```sh
 python -m pip install "buymeapy[tui]"
@@ -101,11 +100,4 @@ python -m pip install "buymeapy[tui] @ git+https://github.com/arjoh/buymeapy.git
 This project uses the
 [cookiecutter_pymodule template](https://github.com/arjoh/cookiecutter_pymodule).
 
-```sh
-poetry env use 3.14
-poetry sync --extras tui
-poetry run pre-commit install
-poetry run pytest
-poetry build
-poetry run twine check --strict dist/*
-```
+For local development and release instructions, see [CONTRIBUTING.md](CONTRIBUTING.md).

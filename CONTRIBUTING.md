@@ -6,6 +6,22 @@
 - Do not bump the patch version in ordinary development PRs. CI only requires a valid version on `develop`. After merging, the version workflow commits a Poetry patch bump directly to `develop` if the merge did not increase the version. An explicitly higher major, minor or patch version is preserved. No separate version PR is created.
 - Use Python 3.14 for local development and run the formatting, lint, test, and build checks before asking for review. Keep package code compatible with Python 3.12 (including the Black target). Development CI runs on Python 3.12; release CI also tests 3.13 and 3.14.
 
+Set up the local development environment and run the tests:
+
+```sh
+poetry env use 3.14
+poetry sync --extras tui
+poetry run pre-commit install
+poetry run pytest
+```
+
+To manually check the built distributions when needed:
+
+```sh
+poetry build
+poetry run twine check --strict dist/*
+```
+
 ## Stable releases
 
 - `develop` is the default branch. The stable branch `main` starts at the shared initial commit. That baseline precedes the first release.
