@@ -9,7 +9,8 @@ API, which may change without notice.
 
 ## Install
 
-Python 3.12 is the minimum supported version. CI tests Python 3.12, 3.13 and 3.14.
+Python 3.12 is the minimum supported version. Development CI tests Python
+3.12; release CI also tests 3.13 and 3.14.
 Once the first release is available on PyPI, install the library with:
 
 ```sh

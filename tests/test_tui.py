@@ -357,6 +357,11 @@ def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
             assert lists.region.x < items.region.x
 
             await pilot.resize_terminal(56, 20)
+            # Resize schedules another layout after the container receives its
+            # resize event. Wait for the observable layout, not a CPU-idle guess.
+            async with asyncio.timeout(3):
+                while lists.region.x != items.region.x:
+                    await pilot.pause(0.05)
             assert lists.region.x == items.region.x
             assert lists.region.y < items.region.y
             assert app.list_id == "1"
@@ -377,6 +382,9 @@ def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
 
             await pilot.press("escape")
             await pilot.resize_terminal(100, 26)
+            async with asyncio.timeout(3):
+                while lists.region.y != items.region.y:
+                    await pilot.pause(0.05)
             assert lists.region.y == items.region.y
             assert lists.region.x < items.region.x
             assert table.get_cell("5", "name").plain == "[red]Coffee"

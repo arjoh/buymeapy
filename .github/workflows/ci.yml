@@ -12,7 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13", "3.14"]
+        # Test the minimum on develop; check every supported version at release.
+        python: ${{ fromJSON((github.base_ref == 'main' || github.ref_name == 'main') && '["3.12","3.13","3.14"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -70,7 +71,7 @@ jobs:
     needs: test
     if: always()
     steps:
-      - name: Require all supported Python versions to pass
+      - name: Require all selected Python versions to pass
         env:
           RESULT: ${{ needs.test.result }}
         run: test "$RESULT" = success
