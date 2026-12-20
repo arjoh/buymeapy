@@ -82,3 +82,42 @@ def test_changelog_groups_development_prs(monkeypatch, tmp_path):
     assert "## Maintenance" in notes and "Housekeeping" in notes
     assert "Release PR" not in notes
     assert "before...v0.1.5" in notes
+
+
+def test_verify_pypi_waits_for_delayed_metadata(monkeypatch):
+    local = {"wheel": "sha1", "sdist": "sha2"}
+    responses = iter([{}] * 25 + [local])
+    waits = []
+    monkeypatch.setattr(release, "hashes", lambda _: local)
+    monkeypatch.setattr(release, "remote_pypi", lambda *_: next(responses))
+    monkeypatch.setattr(release.time, "sleep", waits.append)
+
+    release.verify_pypi("0.1.6", False)
+
+    assert waits == [15] * 25
+
+
+def test_verify_pypi_stops_after_retry_budget(monkeypatch):
+    waits = []
+    monkeypatch.setattr(release, "hashes", lambda _: {"wheel": "sha1"})
+    monkeypatch.setattr(release, "remote_pypi", lambda *_: {})
+    monkeypatch.setattr(release.time, "sleep", waits.append)
+
+    with pytest.raises(ValueError, match="Publication incomplete"):
+        release.verify_pypi("0.1.6", False)
+
+    assert waits == [15] * 40
+
+
+def test_verify_pypi_fails_immediately_on_digest_conflict(monkeypatch):
+    waits = []
+    monkeypatch.setattr(release, "hashes", lambda _: {"wheel": "sha1"})
+    monkeypatch.setattr(
+        release, "remote_pypi", lambda *_: {"wheel": "different"}
+    )
+    monkeypatch.setattr(release.time, "sleep", waits.append)
+
+    with pytest.raises(ValueError, match="differs"):
+        release.verify_pypi("0.1.6", False)
+
+    assert not waits
