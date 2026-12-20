@@ -199,11 +199,16 @@ def prepare_pypi(version, test):
 def verify_pypi(version, test):
     domain = "test.pypi.org" if test else "pypi.org"
     local = hashes("bundle/dist")
-    for _ in range(12):
-        if not missing(local, remote_pypi(domain, version)):
+    # Different runners may see stale PyPI metadata after publication.
+    # Allow ten minutes of retry intervals, but fail immediately on conflicts.
+    for attempt in range(41):
+        pending = missing(local, remote_pypi(domain, version))
+        if not pending:
             print(f"Verified both package SHA-256 digests on {domain}")
             return
-        time.sleep(5)
+        if attempt < 40:
+            print(f"Waiting for {domain}: {', '.join(sorted(pending))}")
+            time.sleep(15)
     raise ValueError("Publication incomplete")
 
 
