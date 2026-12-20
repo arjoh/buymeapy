@@ -31,3 +31,48 @@ The workflow compares the versions immediately before and after each merge to `d
 Repository administrator setup: install the private `buymeapy-development-version` GitHub App only on this repository with Contents read and write permission. Set the Actions variable `VERSION_APP_ID` and secret `VERSION_APP_PRIVATE_KEY`. Do not grant the general GitHub Actions identity or the development agent a bypass. Restrict changes to the version workflow through ordinary reviewed PRs. GitHub rulesets cannot restrict the app bypass to a particular file; keep its private key exclusive to the trusted version job. The app-token push triggers normal post-push CI. The jobs run one at a time. If a merge advances the branch during a bump, the job fetches the latest head and retries with a regular push. Each bump commit records its source merge so reruns cannot apply it twice.
 
 The workflow requires the app and ruleset configuration before it can operate. No exception applies to main or release tags.
+
+## Release automation and rehearsal
+
+Development CI runs linting and unit tests on Python 3.12. The release PR to
+`main` additionally tests 3.13 and 3.14. A successful owner-approved merge
+commit from this repository's `develop` starts `release.yml`. It validates
+the merge commit and PR's merging actor, builds once on Python 3.12,
+validates both distributions and functionally tests the installed wheel
+(including the TUI using mocks). The same artifacts are used for GitHub
+and PyPI; a GitHub Release is drafted before PyPI and published afterwards.
+No workflow on develop can publish to production.
+
+Configure repository environments:
+- `github-release`: only the branch `main`; environment variable
+  `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`. A separate private
+  release GitHub App installed solely on this repository needs Contents
+  read/write and bypass on the `v*` **creation-only** ruleset, never
+  on branch rules or on the immutable tag ruleset.
+- `pypi`: only the branch `main`; Trusted Publisher on pypi.org:
+  project `buymeapy`, owner `arjoh`, repo `buymeapy`, workflow
+  `release.yml`, environment `pypi`. No permanent PyPI token.
+- `testpypi`: only `develop` and `rehearsal/testpypi`; separate Trusted
+  Publisher on test.pypi.org, same owner/repo/project, workflow
+  `testpypi.yml`, environment `testpypi`.
+
+For the rehearsal, run **TestPyPI rehearsal** against develop or push an
+owner-approved test commit to `rehearsal/testpypi` before merging the
+preparatory PR. It uses a unique PEP 440 development version with the
+Actions run ID and no Git tag or GitHub Release. It tests the wheel before
+upload, verifies both TestPyPI SHA-256 digests and installs the TestPyPI
+wheel with dependencies exclusively from production PyPI. Test packages
+must not be uploaded to production.
+
+Release notes use the categorized labels in `.github/release.yml` and PRs
+merged to develop between the previous stable merge and approved develop
+head, including squash or rebase commits; release PRs themselves are omitted.
+The first release compares to the initial main baseline.
+
+For retries use **Re-run failed jobs** on the same Actions run. The build job
+reuses its retained artifact if present; never upload another build over
+existing bytes. A partially completed run resumes missing files only after
+comparing all already-published digests. A mismatched tag, unexpected artifact
+or hash mismatch stops publication; investigate, do not overwrite or delete
+the released version. If the artifact has expired and the recreated bytes
+differ, recover the original artifact rather than publishing a new build.
