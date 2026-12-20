@@ -9,7 +9,8 @@ API, which may change without notice.
 
 ## Install
 
-Python 3.14 is the minimum supported version and the version tested in CI.
+Python 3.12 is the minimum supported version. Development CI tests Python
+3.12; release CI also tests 3.13 and 3.14. Local development uses Python 3.14.
 Once the first release is available on PyPI, install the library with:
 
 ```sh
@@ -106,4 +107,5 @@ poetry sync --extras tui
 poetry run pre-commit install
 poetry run pytest
 poetry build
+poetry run twine check --strict dist/*
 ```

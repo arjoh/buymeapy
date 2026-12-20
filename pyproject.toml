@@ -11,10 +11,12 @@ keywords = ["buy-me-a-pie", "shopping-list", "api-client", "tui"]
 classifiers = [
     "Environment :: Console",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-requires-python = ">=3.14,<4"
+requires-python = ">=3.12,<4"
 dependencies = ["httpx2>=2.18,<3", "pydantic>=2.12,<3"]
 
 [project.optional-dependencies]
@@ -35,6 +37,7 @@ pre-commit = "^4.7.0"
 pytest = "^9.2.0"
 pytest-mock = "^3.17.0"
 pytest-cov = "^7.1.0"
+twine = "^6.2.0"
 
 [build-system]
 requires = ["poetry-core>=2.5,<3"]
@@ -42,7 +45,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.black]
 line-length = 79
-target-version = ["py314"]
+target-version = ["py312"]
 
 [tool.isort]
 profile = "black"

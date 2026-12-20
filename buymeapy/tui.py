@@ -218,7 +218,7 @@ class ShoppingApp(App):
             if self.remember:
                 try:
                     await asyncio.to_thread(self.remember)
-                except KeyringError, OSError:
+                except (KeyringError, OSError):
                     self.status(
                         "Could not save credentials. This session still works."
                     )

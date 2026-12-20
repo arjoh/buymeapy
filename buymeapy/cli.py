@@ -37,7 +37,7 @@ def main() -> None:
             stored = keyring.get_password(KEYRING_SERVICE, KEYRING_ACCOUNT)
             if stored:
                 credentials = Credentials(**json.loads(stored))
-        except KeyringError, OSError, TypeError, ValueError:
+        except (KeyringError, OSError, TypeError, ValueError):
             print("Could not read the system keyring. Enter your credentials.")
 
     def remember_credentials() -> None:

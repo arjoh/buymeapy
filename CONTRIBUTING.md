@@ -4,7 +4,7 @@
 
 - Start from `develop` and open a PR into `develop`.
 - Do not bump the patch version in ordinary development PRs. CI only requires a valid version on `develop`. After merging, the version workflow commits a Poetry patch bump directly to `develop` if the merge did not increase the version. An explicitly higher major, minor or patch version is preserved. No separate version PR is created.
-- Use Python 3.14 and run the formatting, lint, test, and build checks in CI before asking for review.
+- Use Python 3.14 for local development and run the formatting, lint, test, and build checks before asking for review. Keep package code compatible with Python 3.12 (including the Black target). Development CI runs on Python 3.12; release CI also tests 3.13 and 3.14.
 
 ## Stable releases
 
