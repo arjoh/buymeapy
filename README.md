@@ -10,7 +10,7 @@ API, which may change without notice.
 ## Install
 
 Python 3.12 is the minimum supported version. Development CI tests Python
-3.12; release CI also tests 3.13 and 3.14.
+3.12; release CI also tests 3.13 and 3.14. Local development uses Python 3.14.
 Once the first release is available on PyPI, install the library with:
 
 ```sh
@@ -102,7 +102,7 @@ This project uses the
 [cookiecutter_pymodule template](https://github.com/arjoh/cookiecutter_pymodule).
 
 ```sh
-poetry env use 3.12
+poetry env use 3.14
 poetry sync --extras tui
 poetry run pre-commit install
 poetry run pytest
