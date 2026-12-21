@@ -315,41 +315,40 @@ class ColorTile(Button):
         self.group_id = group_id
         self.selected = selected
         self.tooltip = GROUP_COLORS.get(group_id, "No color")
-        if group_id:
-            self.styles.background = GROUP_COLORS[group_id]
+        self.styles.background = GROUP_COLORS.get(group_id, "#3a3a3a")
+        self.styles.background_tint = "transparent"
+        self.styles.tint = "transparent"
+        self.styles.text_style = "bold"
         self.update_mark()
 
     def update_mark(self) -> None:
         self.label = (
-            "✓"
-            if self.selected
-            else "×" if self.group_id == 0 else "·" if self.has_focus else " "
+            "✓" if self.selected else "×" if self.group_id == 0 else " "
         )
-
-    def on_focus(self) -> None:
-        self.update_mark()
-
-    def on_blur(self) -> None:
-        self.update_mark()
 
 
 class ColorPalette(Grid):
     DEFAULT_CSS = """
     ColorPalette {
         grid-size: 10;
-        grid-columns: 1fr;
+        grid-columns: 3;
         grid-rows: 1;
         grid-gutter: 0 1;
         height: 3;
     }
+    ColorPalette.narrow { grid-size: 7; height: 5; }
+    ColorPalette.very-narrow { grid-columns: 1fr; }
     ColorPalette ColorTile {
         width: 100%; min-width: 0; height: 1;
         padding: 0; border: none; color: auto;
     }
-    ColorPalette #color-0 { background: $secondary; color: auto; }
-    ColorPalette ColorTile:focus { text-style: bold reverse; }
     """
     COLUMNS = 10
+    NARROW_COLUMNS = 7
+
+    def on_resize(self, event: Resize) -> None:
+        self.set_class(event.size.width < 39, "narrow")
+        self.set_class(event.size.width < 27, "very-narrow")
 
     def __init__(self, group_id: int) -> None:
         super().__init__(id="color-palette")
@@ -376,11 +375,14 @@ class ColorPalette(Grid):
         focused = self.screen.focused
         if not isinstance(focused, ColorTile):
             return
+        columns = (
+            self.NARROW_COLUMNS if self.has_class("narrow") else self.COLUMNS
+        )
         offsets = {
             "left": -1,
             "right": 1,
-            "up": -self.COLUMNS,
-            "down": self.COLUMNS,
+            "up": -columns,
+            "down": columns,
         }
         if event.key in offsets:
             index = GROUP_ORDER.index(focused.group_id) + offsets[event.key]

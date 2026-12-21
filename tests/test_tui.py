@@ -495,8 +495,24 @@ def test_tui_group_edit_updates_catalog_and_resorts():
             assert isinstance(app.screen, EditItemScreen)
             palette = app.screen.query_one(ColorPalette)
             assert palette.group_id == 7
+            from textual.color import Color
+
+            selected = palette.query_one("#color-7")
+            neutral = palette.query_one("#color-0")
+            assert selected.region.width == 3
+            assert neutral.region.width == 3
+            assert selected.styles.background == Color.parse(GROUP_COLORS[7])
+            assert neutral.styles.background == Color.parse("#3a3a3a")
+            assert str(selected.label) == "✓"
+            assert str(neutral.label) == "×"
             await pilot.click("#color-0")
             assert palette.group_id == 0
+            assert neutral.has_focus
+            assert not neutral.styles.text_style.reverse
+            assert neutral.styles.background_tint.a == 0
+            assert neutral.styles.tint.a == 0
+            assert str(selected.label) == " "
+            assert str(neutral.label) == "✓"
             await pilot.click("#edit-save")
             await app.workers.wait_for_complete()
             assert not isinstance(app.screen, EditItemScreen)
