@@ -880,7 +880,7 @@ def test_purchased_items_resort_after_check_and_edit_using_server_timestamp():
 
 
 def test_edit_rename_and_color_targets_new_product_and_retries_only_color():
-    from textual.widgets import DataTable, Input, Static
+    from textual.widgets import Button, DataTable, Input, Static
 
     from buymeapy.tui import ColorPalette, EditItemScreen, ShoppingApp
 
@@ -936,9 +936,15 @@ def test_edit_rename_and_color_targets_new_product_and_retries_only_color():
             assert app.items["5"].name == "Tea"
             assert app.catalog["Coffee"].group_id == 7
             assert app.catalog["Tea"].group_id == 6
+            save = app.screen.query_one("#edit-save", Button)
+            # Textual ignores clicks while the previous press is animated.
+            async with asyncio.timeout(2):
+                while save.has_class("-active"):
+                    await pilot.pause(0.01)
             await pilot.click("#edit-save")
             await app.workers.wait_for_complete()
             assert not isinstance(app.screen, EditItemScreen)
+            assert app.catalog["Coffee"].group_id == 7
             assert app.catalog["Tea"].group_id == 5
             assert writes == [
                 ("item", "Tea", "2"),
