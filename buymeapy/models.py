@@ -23,6 +23,21 @@ class Item(BaseModel):
     name: str = Field(validation_alias="title")
     amount: str = ""
     purchased: bool = Field(False, validation_alias="is_purchased")
+    group_id: int | None = None
+    updated_at: float | None = None
+
+
+class CatalogItem(BaseModel):
+    """Account-wide product, keyed by its case-sensitive name."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: str = Field(validation_alias="title")
+    group_id: int = 0
+    use_count: int = 0
+    permanent: bool = False
+    last_use: float | None = None
+    updated_at: float | None = None
 
 
 class UpstreamError(Exception):

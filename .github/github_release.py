@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from release_tools import gh, hashes, missing
+from release_tools import REPO, gh, hashes, missing, remote_tag
 
 
 def command(*args):
@@ -42,37 +42,14 @@ def asset_hash(repo, asset):
     return hashlib.sha256(data).hexdigest()
 
 
-def check_tag(repo, tag, sha, create):
-    # The only accepted tag type is the lightweight tag created here.
-    refs = gh(f"repos/{repo}/git/matching-refs/tags/{tag}")
-    ref = next((r for r in refs if r["ref"] == f"refs/tags/{tag}"), None)
-    if ref is None and create:
-        ref = gh(
-            f"repos/{repo}/git/refs",
-            "-X",
-            "POST",
-            "-f",
-            f"ref=refs/tags/{tag}",
-            "-f",
-            f"sha={sha}",
-        )
-    if (
-        not ref
-        or ref["object"]["sha"] != sha
-        or ref["object"]["type"] != "commit"
-    ):
-        raise ValueError("Release tag does not point to the approved merge")
-
-
 def main():
     mode, tag = sys.argv[1:]
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
-    if (
-        repo != "arjoh/buymeapy"
-        or os.environ["GITHUB_REF"] != "refs/heads/main"
-    ):
-        raise ValueError("Not a main release")
-    check_tag(repo, tag, sha, mode == "draft")
+    if repo != REPO or os.environ["GITHUB_REF"] != f"refs/tags/{tag}":
+        raise ValueError("Not a stable tag release")
+    target = remote_tag(tag)
+    if not target or target["sha"] != sha or target["type"] != "commit":
+        raise ValueError("Release tag does not point to the approved merge")
     local = hashes("bundle/dist")
     release = get_release(repo, tag)
     if release is None and mode == "draft":
