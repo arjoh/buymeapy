@@ -127,10 +127,13 @@ buymeapy
 Move between shopping lists with the arrow keys to load their items. Press Tab to move to its
 items and Space to check or uncheck the selected item. Press `a` to add an item
 or `e` to edit the selected item's name and amount. Outstanding items are
-colored and sorted by the effective Buy Me a Pie group. Press `c` to open the
+colored and sorted by the effective Buy Me a Pie group. Press `g` to open the
 searchable product catalog, then Tab (or Enter) to focus the results and Enter
-to add the selected product to the current list. Press `g` on a list item to
-change its account-wide catalog group. Press `r` to refresh the list and catalog,
+to add the selected product to the current list. Press `c` on a list item or
+a catalog product to open its color palette; the selected color applies across
+all lists. Use the arrow keys to navigate or click a color tile, then Save.
+The crossed-out tile removes the product color. You can edit catalog colors
+even if there are no shopping lists. Press `r` to refresh the list and catalog,
 and Ctrl+Q to quit. The TUI caches the catalog across shopping lists; it
 refreshes explicitly or when opening the catalog after adding a new product.
 Individual list reads and checkmarks do not trigger catalog requests.

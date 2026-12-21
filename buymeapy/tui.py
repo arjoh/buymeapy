@@ -6,8 +6,8 @@ from keyring.errors import KeyringError
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.events import Resize
+from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+from textual.events import Key, Resize
 from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
@@ -15,7 +15,6 @@ from textual.widgets import (
     Footer,
     Input,
     Label,
-    Select,
     Static,
 )
 
@@ -138,28 +137,47 @@ class CatalogScreen(ModalScreen[str | None]):
         padding: 0 1; border: round $accent; background: $surface;
     }
     #catalog-items { height: 1fr; }
+    #catalog-message { height: auto; }
     """
-    BINDINGS = [("escape", "cancel", "Cancel")]
+    BINDINGS = [
+        ("escape", "cancel", "Cancel"),
+        ("c", "edit_color", "Color"),
+    ]
 
-    def __init__(self, products: list[CatalogItem]) -> None:
+    def __init__(
+        self,
+        products: list[CatalogItem],
+        save_color: Callable[[str, int], Awaitable[CatalogItem]],
+        *,
+        can_add: bool = True,
+    ) -> None:
         super().__init__()
         self.products = sorted(
             products, key=lambda p: group_sort_key(p.group_id, p.name)
         )
         self.results: dict[str, CatalogItem] = {}
+        self.save_color = save_color
+        self.can_add = can_add
+        self.saving = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="catalog-panel"):
-            yield Label("Product catalog · Enter to add")
+            instructions = "Product catalog · c Color"
+            if self.can_add:
+                instructions += " · Enter to add"
+            yield Label(instructions)
             yield Input(placeholder="Search products", id="catalog-search")
             yield DataTable(id="catalog-items", cursor_type="row")
+            yield Static(id="catalog-message", markup=False)
 
     def on_mount(self) -> None:
         self.query_one("#catalog-items", DataTable).add_column("Product")
         self.show_results("")
         self.query_one("#catalog-search", Input).focus()
 
-    def show_results(self, query: str) -> None:
+    def show_results(
+        self, query: str, *, selected_name: str | None = None
+    ) -> None:
         table = self.query_one("#catalog-items", DataTable)
         table.clear()
         self.results = {}
@@ -174,6 +192,8 @@ class CatalogScreen(ModalScreen[str | None]):
                 ),
                 key=key,
             )
+            if product.name == selected_name:
+                table.move_cursor(row=table.row_count - 1)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self.show_results(event.value)
@@ -185,28 +205,119 @@ class CatalogScreen(ModalScreen[str | None]):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         product = self.results.get(event.row_key.value)
-        if product is not None:
+        if self.can_add and not self.saving and product is not None:
             self.dismiss(product.name)
 
+    def action_edit_color(self) -> None:
+        table = self.query_one("#catalog-items", DataTable)
+        if self.saving or not table.has_focus or not table.row_count:
+            return
+        key = table.coordinate_to_cell_key(
+            table.cursor_coordinate
+        ).row_key.value
+        product = self.results.get(key)
+        if product is not None:
+            self.app.push_screen(
+                ColorPickerScreen(product.name, product.group_id),
+                partial(self.color_selected, product),
+            )
+
+    def color_selected(
+        self, product: CatalogItem, group_id: int | None
+    ) -> None:
+        if group_id is not None and group_id != product.group_id:
+            self.save_product_color(product, group_id)
+
+    @work
+    async def save_product_color(
+        self, product: CatalogItem, group_id: int
+    ) -> None:
+        if self.saving:
+            return
+        self.saving = True
+        panel = self.query_one("#catalog-panel", Vertical)
+        message = self.query_one("#catalog-message", Static)
+        panel.disabled = True
+        message.update("Saving color…")
+        try:
+            changed = await self.save_color(product.name, group_id)
+        except UpstreamError as error:
+            message.update(error.detail)
+        else:
+            self.products = sorted(
+                [
+                    changed if entry.name == product.name else entry
+                    for entry in self.products
+                ],
+                key=lambda entry: group_sort_key(entry.group_id, entry.name),
+            )
+            query = self.query_one("#catalog-search", Input).value
+            self.show_results(query, selected_name=changed.name)
+            message.update("")
+        finally:
+            self.saving = False
+            panel.disabled = False
+            self.query_one("#catalog-items", DataTable).focus()
+
     def action_cancel(self) -> None:
-        self.dismiss(None)
+        if not self.saving:
+            self.dismiss(None)
 
 
-class GroupScreen(ModalScreen[int | None]):
+class ColorTile(Button):
+    def __init__(self, group_id: int, selected: bool) -> None:
+        super().__init__("", id=f"color-{group_id}", compact=True)
+        self.group_id = group_id
+        self.selected = selected
+        self.tooltip = GROUP_COLORS.get(group_id, "No color")
+        if group_id:
+            self.styles.background = GROUP_COLORS[group_id]
+        self.update_mark()
+
+    def update_mark(self) -> None:
+        self.label = (
+            "✓"
+            if self.selected
+            else "×" if self.group_id == 0 else "·" if self.has_focus else " "
+        )
+
+    def on_focus(self) -> None:
+        self.update_mark()
+
+    def on_blur(self) -> None:
+        self.update_mark()
+
+
+class ColorPickerScreen(ModalScreen[int | None]):
     DEFAULT_CSS = """
-    GroupScreen { align: center middle; }
-    #group-panel {
+    ColorPickerScreen { align: center middle; }
+    #color-panel {
         width: 52; max-width: 100%; height: auto; max-height: 100%;
         padding: 0 1; border: round $accent; background: $surface;
     }
-    #group-actions { height: auto; }
-    #group-actions Button {
+    #color-palette {
+        grid-size: 7;
+        grid-columns: 1fr;
+        grid-rows: 2;
+        grid-gutter: 0 1;
+        height: 10;
+    }
+    #color-palette ColorTile {
+        width: 100%; min-width: 0; height: 2;
+        padding: 0; border: none; color: auto;
+    }
+    #color-palette #color-0 { background: $surface; border: solid $secondary; }
+    #color-palette ColorTile:focus { text-style: bold; }
+    #color-actions { height: auto; }
+    #color-actions Button {
         min-width: 0; height: 1; border: none; background: transparent;
         margin-right: 1;
     }
-    #group-actions Button:focus { text-style: reverse; }
+    #color-actions Button:focus { text-style: reverse; }
+    #color-hint { height: auto; }
     """
     BINDINGS = [("escape", "cancel", "Cancel")]
+    COLUMNS = 7
 
     def __init__(self, name: str, group_id: int) -> None:
         super().__init__()
@@ -214,38 +325,53 @@ class GroupScreen(ModalScreen[int | None]):
         self.group_id = group_id if group_id in GROUP_ORDER else 0
 
     def compose(self) -> ComposeResult:
-        options = [
-            (
-                (
-                    Text(f"■  Group {group}", style=GROUP_COLORS[group])
-                    if group
-                    else Text("No group")
-                ),
-                group,
-            )
-            for group in GROUP_ORDER
-        ]
-        with VerticalScroll(id="group-panel"):
-            yield Label(Text(f"Catalog group · {self.product_name}"))
+        with VerticalScroll(id="color-panel"):
+            yield Label(Text(f"Color · {self.product_name}"))
             yield Label("Applies to this product across all lists.")
-            yield Select(
-                options,
-                value=self.group_id,
-                allow_blank=False,
-                id="catalog-group",
-            )
-            with Horizontal(id="group-actions"):
-                yield Button("Save", id="group-save", compact=True, flat=True)
+            with Grid(id="color-palette"):
+                for group in GROUP_ORDER:
+                    yield ColorTile(group, group == self.group_id)
+            yield Static("× No color · ✓ Selected", id="color-hint")
+            with Horizontal(id="color-actions"):
+                yield Button("Save", id="color-save", compact=True, flat=True)
                 yield Button(
-                    "Cancel", id="group-cancel", compact=True, flat=True
+                    "Cancel", id="color-cancel", compact=True, flat=True
                 )
 
+    def on_mount(self) -> None:
+        self.query_one(f"#color-{self.group_id}", ColorTile).focus()
+
+    def choose_color(self, group_id: int) -> None:
+        self.group_id = group_id
+        for tile in self.query(ColorTile):
+            tile.selected = tile.group_id == group_id
+            tile.update_mark()
+
+    def on_key(self, event: Key) -> None:
+        focused = self.focused
+        if not isinstance(focused, ColorTile):
+            return
+        offsets = {
+            "left": -1,
+            "right": 1,
+            "up": -self.COLUMNS,
+            "down": self.COLUMNS,
+        }
+        if event.key in offsets:
+            index = GROUP_ORDER.index(focused.group_id) + offsets[event.key]
+            if 0 <= index < len(GROUP_ORDER):
+                group_id = GROUP_ORDER[index]
+                self.choose_color(group_id)
+                self.query_one(f"#color-{group_id}", ColorTile).focus()
+            event.prevent_default()
+            event.stop()
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "group-save":
-            value = self.query_one("#catalog-group", Select).value
-            if isinstance(value, int):
-                self.dismiss(value)
-        else:
+        if isinstance(event.button, ColorTile):
+            self.choose_color(event.button.group_id)
+        elif event.button.id == "color-save":
+            self.dismiss(self.group_id)
+        elif event.button.id == "color-cancel":
             self.dismiss(None)
 
     def action_cancel(self) -> None:
@@ -274,8 +400,8 @@ class ShoppingApp(App):
         ("space", "toggle_item", "Check item"),
         ("a", "focus_add", "Add item"),
         ("e", "edit_item", "Edit item"),
-        ("c", "open_catalog", "Catalog"),
-        ("g", "edit_group", "Group"),
+        ("g", "open_catalog", "Catalog"),
+        ("c", "edit_group", "Color"),
         ("r", "refresh_items", "Refresh"),
         ("ctrl+q", "quit", "Quit"),
     ]
@@ -521,7 +647,11 @@ class ShoppingApp(App):
             self.open_deferred_list(list_id)
 
     def action_open_catalog(self) -> None:
-        if self.busy or self.pending_checks or self.list_id is None:
+        if (
+            self.busy
+            or self.pending_checks
+            or (self.list_id is None and self.selected_list_id is not None)
+        ):
             return
         if self.catalog_dirty:
             self.refresh_and_open_catalog()
@@ -529,13 +659,23 @@ class ShoppingApp(App):
             self.open_catalog_screen()
 
     def open_catalog_screen(self) -> None:
+        table = self.query_one("#items", DataTable)
         self.push_screen(
-            CatalogScreen(list(self.catalog.values())), self.catalog_selected
+            CatalogScreen(
+                list(self.catalog.values()),
+                partial(self.update_catalog_color, table),
+                can_add=self.list_id is not None,
+            ),
+            self.catalog_selected,
         )
 
     @work
     async def refresh_and_open_catalog(self) -> None:
-        if self.busy or self.pending_checks or self.list_id is None:
+        if (
+            self.busy
+            or self.pending_checks
+            or (self.list_id is None and self.selected_list_id is not None)
+        ):
             return
         self.busy = True
         list_id = self.list_id
@@ -566,7 +706,9 @@ class ShoppingApp(App):
         item = self.selected_item()
         if item is not None:
             self.push_screen(
-                GroupScreen(item.name, effective_group_id(item, self.catalog)),
+                ColorPickerScreen(
+                    item.name, effective_group_id(item, self.catalog)
+                ),
                 partial(self.group_selected, item),
             )
 
@@ -580,20 +722,26 @@ class ShoppingApp(App):
             return
         self.busy = True
         list_id = self.list_id
-        self.status("Saving catalog group…")
+        self.status("Saving color…")
         try:
-            product = await self.client.set_item_group(
-                self.credentials, item.name, group_id
-            )
-            self.catalog[product.name] = product
             table = self.query_one("#items", DataTable)
-            self.render_items(table, selected_id=str(item.id))
+            await self.update_catalog_color(table, item.name, group_id)
             self.status(self.catalog_error)
         except UpstreamError as error:
             self.report_error(error)
         finally:
             self.busy = False
             self.open_deferred_list(list_id)
+
+    async def update_catalog_color(
+        self, table: DataTable, name: str, group_id: int
+    ) -> CatalogItem:
+        product = await self.client.set_item_group(
+            self.credentials, name, group_id
+        )
+        self.catalog[product.name] = product
+        self.render_items(table, selected_id=self.current_row_id(table))
+        return product
 
     def selected_item(self) -> Item | None:
         table = self.query_one("#items", DataTable)
