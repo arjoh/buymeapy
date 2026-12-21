@@ -857,3 +857,35 @@ def test_edit_rename_and_color_targets_new_product_and_retries_only_color():
             ]
 
     asyncio.run(run())
+
+
+def test_q_quits_outside_text_inputs():
+    from textual.widgets import DataTable, Input
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        quits = []
+
+        class QuitTrackingApp(ShoppingApp):
+            async def action_quit(self):
+                quits.append(True)
+
+        app = QuitTrackingApp(ShoppingClient(), Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.press("a", "q")
+            assert app.query_one("#new-item", Input).value == "q"
+            assert not quits
+            app.query_one("#items", DataTable).focus()
+            await pilot.press("e", "q")
+            assert app.screen.query_one("#edit-name", Input).value.endswith(
+                "q"
+            )
+            assert not quits
+            await pilot.press("escape", "q")
+            assert quits == [True]
+            await pilot.press("ctrl+q")
+            assert quits == [True, True]
+
+    asyncio.run(run())

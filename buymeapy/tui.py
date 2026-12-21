@@ -66,7 +66,7 @@ class EditItemScreen(ModalScreen[None]):
     DEFAULT_CSS = """
     EditItemScreen { align: center middle; }
     #edit-item {
-        width: 52;
+        width: 44;
         max-width: 100%;
         height: auto;
         max-height: 100%;
@@ -416,7 +416,7 @@ class ColorPickerScreen(ModalScreen[int | None]):
     DEFAULT_CSS = """
     ColorPickerScreen { align: center middle; }
     #color-panel {
-        width: 52; max-width: 100%; height: auto; max-height: 100%;
+        width: 44; max-width: 100%; height: auto; max-height: 100%;
         padding: 0 1; border: round $accent; background: $surface;
     }
     #color-actions { height: auto; }
@@ -482,7 +482,8 @@ class ShoppingApp(App):
         ("e", "edit_item", "Edit item"),
         ("c", "open_catalog", "Catalog"),
         ("r", "refresh_items", "Refresh"),
-        ("ctrl+q", "quit", "Quit"),
+        ("q", "quit", "Quit"),
+        Binding("ctrl+q", "quit", "Quit", show=False),
     ]
 
     def __init__(
