@@ -24,6 +24,7 @@ class Item(BaseModel):
     amount: str = ""
     purchased: bool = Field(False, validation_alias="is_purchased")
     group_id: int | None = None
+    updated_at: float | None = None
 
 
 class CatalogItem(BaseModel):

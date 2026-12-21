@@ -102,12 +102,18 @@ def test_item_group_is_optional_in_both_write_payloads(group_id):
     def respond(request):
         body = json.loads(request.content)
         requests.append(body)
-        return httpx2.Response(200, json={"id": 5, **body})
+        return httpx2.Response(200, json={"id": 5, "updated_at": 42, **body})
 
     client = Client(httpx2.MockTransport(respond))
     item = client.add_item(CREDENTIALS, 1, "Tea", "1", group_id=group_id)
     assert item.group_id == group_id
-    client.replace_item(CREDENTIALS, 1, 5, "Tea", "2", True, group_id=group_id)
+    updated = client.replace_item(
+        CREDENTIALS, 1, 5, "Tea", "2", True, group_id=group_id
+    )
+    assert updated is not None
+    assert updated.updated_at == 42
+    assert updated.purchased
+    assert updated.group_id == group_id
     for payload in requests:
         assert ("group_id" in payload) == (group_id is not None)
         if group_id is not None:
@@ -179,3 +185,18 @@ def test_raw_groups_and_effective_groups_remain_separate():
         tuple(sorted(range(29), key=lambda g: group_sort_key(g, "")))
         == GROUP_ORDER
     )
+
+
+def test_purchased_items_sort_by_latest_update_not_group_or_name():
+    items = [
+        Item(id=1, name="C", purchased=True, group_id=7, updated_at=15),
+        Item(id=2, name="B", purchased=True, group_id=0, updated_at=20),
+        Item(id=3, name="A", purchased=True, group_id=6, updated_at=12),
+        Item(id=4, name="Unknown", purchased=True),
+        Item(id=5, name="Same timestamp", purchased=True, updated_at=15),
+        Item(id=6, name="Unknown again", purchased=True),
+        Item(id=7, name="Outstanding", group_id=0, updated_at=1),
+    ]
+    assert [
+        item.id for item in sorted(items, key=lambda i: item_sort_key(i, {}))
+    ] == [7, 2, 1, 5, 3, 4, 6]

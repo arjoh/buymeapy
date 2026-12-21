@@ -239,19 +239,21 @@ class Client:
         purchased: bool,
         *,
         group_id: int | None = None,
-    ) -> None:
+    ) -> Item | None:
+        """Update an item and return the upstream record if supplied."""
         list_id = _resource_id(list_id)
         item_id = _resource_id(item_id)
         payload = {"title": name, "amount": amount, "is_purchased": purchased}
         if group_id is not None:
             payload["group_id"] = _validate_group_id(group_id)
         async with self.session(credentials) as client:
-            await self.request(
+            response = await self.request(
                 client,
                 "PUT",
                 f"/lists/{list_id}/items/{item_id}",
                 json=payload,
             )
+            return self.parse(response, Item) if response.content else None
 
     async def delete_item(
         self, credentials: Credentials, list_id: int | str, item_id: int | str

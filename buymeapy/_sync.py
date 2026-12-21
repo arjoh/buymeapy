@@ -94,8 +94,8 @@ class Client:
         purchased: bool,
         *,
         group_id: int | None = None,
-    ) -> None:
-        _run(
+    ) -> Item | None:
+        return _run(
             self._client.replace_item,
             credentials,
             list_id,

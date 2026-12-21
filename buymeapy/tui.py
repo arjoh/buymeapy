@@ -774,9 +774,11 @@ class ShoppingApp(App):
         name: str,
         amount: str,
     ) -> None:
-        await self.client.replace_item(
+        updated = await self.client.replace_item(
             self.credentials, list_id, item.id, name, amount, item.purchased
         )
+        if updated is not None and updated.updated_at is not None:
+            item.updated_at = updated.updated_at
         if name != item.name and name not in self.catalog:
             self.catalog_dirty = True
         item.name = name
@@ -809,7 +811,7 @@ class ShoppingApp(App):
             purchased = self.pending_checks[row]
             item = self.items[row]
             try:
-                await self.client.replace_item(
+                updated = await self.client.replace_item(
                     self.credentials,
                     list_id,
                     item.id,
@@ -821,6 +823,8 @@ class ShoppingApp(App):
                 last_error = error
             else:
                 item.purchased = purchased
+                if updated is not None and updated.updated_at is not None:
+                    item.updated_at = updated.updated_at
 
             desired = self.pending_checks.pop(row)
             if desired != purchased:

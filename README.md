@@ -111,7 +111,12 @@ for item in sorted(items, key=lambda i: item_sort_key(i, catalog)):
 
 `GROUP_ORDER` contains the webapp order and `GROUP_COLORS` maps nonzero group
 IDs to their colors. Outstanding items sort by group, then by name; purchased
-items remain at the bottom in their original order.
+items remain at the bottom, newest `updated_at` first (last modification,
+not necessarily last checkmark). Items with an equal or missing timestamp
+retain their relative input order; missing timestamps sort last. This matches
+the webapp, not the iOS app's observed checkmark-time ordering.
+`replace_item()` returns the updated `Item` when the upstream provides a
+response body, or `None` if it does not.
 
 ## Terminal UI
 

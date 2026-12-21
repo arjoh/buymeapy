@@ -673,3 +673,71 @@ def test_catalog_color_change_updates_current_list_without_add():
             assert app.items["2"].group_id == 3
 
     asyncio.run(run())
+
+
+def test_purchased_items_resort_after_check_and_edit_using_server_timestamp():
+    from textual.widgets import DataTable, Input
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        reads = []
+
+        class TimestampClient(ShoppingClient):
+            timestamp = 20
+
+            async def items(self, credentials, list_id):
+                reads.append(list_id)
+                return await super().items(credentials, list_id)
+
+            async def replace_item(
+                self, credentials, list_id, item_id, name, amount, purchased
+            ):
+                await super().replace_item(
+                    credentials, list_id, item_id, name, amount, purchased
+                )
+                self.timestamp += 1
+                item = next(
+                    i for i in self.items_by_list[list_id] if i.id == item_id
+                )
+                item.updated_at = self.timestamp
+                return item.model_copy()
+
+        client = TimestampClient()
+        client.items_by_list["1"] = [
+            Item(id=1, name="C", purchased=True, updated_at=15),
+            Item(id=2, name="B", purchased=True, updated_at=10),
+            Item(id=3, name="A", purchased=True, updated_at=12),
+            Item(id=4, name="New"),
+        ]
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+
+            def order():
+                return [
+                    table.get_row_at(i)[1].plain
+                    for i in range(table.row_count)
+                ]
+
+            assert order() == ["New", "C", "A", "B"]
+            await pilot.press("space")
+            await app.workers.wait_for_complete()
+            assert order() == ["New", "C", "A", "B"]
+            assert app.items["4"].updated_at == 21
+
+            await pilot.press("down", "down", "down", "e")
+            app.screen.query_one("#edit-amount", Input).value = "2"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert order() == ["B", "New", "C", "A"]
+            assert app.items["2"].updated_at == 22
+            assert reads == ["1"]
+
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            assert order() == ["B", "New", "C", "A"]
+
+    asyncio.run(run())

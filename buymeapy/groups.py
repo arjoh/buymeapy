@@ -53,9 +53,10 @@ def group_sort_key(group_id: int, name: str) -> tuple[int, str]:
 
 def item_sort_key(
     item: Item, catalog: Mapping[str, CatalogItem]
-) -> tuple[bool, int, str]:
-    """Sort outstanding items; leave purchased items in input order."""
+) -> tuple[bool, float, str]:
+    """Sort outstanding items by group and purchased items by latest update."""
     if item.purchased:
-        return True, 0, ""
+        timestamp = item.updated_at
+        return True, -timestamp if timestamp is not None else float("inf"), ""
     rank, name = group_sort_key(effective_group_id(item, catalog), item.name)
     return False, rank, name
