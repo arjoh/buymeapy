@@ -134,7 +134,7 @@ items and Space to check or uncheck the selected item. Press `a` to add an item
 or `e` to edit the selected item's name, amount and color. Press `:` in the
 name field to move to the amount. Outstanding items are colored and sorted
 by the effective Buy Me a Pie group. Press `c` to open the searchable product
-catalog, then Tab (or Enter) to focus the results and Enter to add the selected
+catalog, then Down, Tab or Enter to focus the results and Enter to add the selected
 product to the current list. Press `e` on a catalog product to edit its color.
 The selected color applies across all lists. Use Tab to focus the palette,
 arrow keys to navigate or click a color tile, then Save.

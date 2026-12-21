@@ -120,6 +120,7 @@ class EditItemScreen(ModalScreen[None]):
                     )
             yield Label("Color")
             yield ColorPalette(self.color_for_name(self.item.name))
+            yield ColorLegend()
             yield Static(id="edit-message", markup=False)
             with Horizontal(id="edit-actions"):
                 yield Button("Save", id="edit-save", compact=True, flat=True)
@@ -182,6 +183,18 @@ class EditItemScreen(ModalScreen[None]):
             form.disabled = False
 
 
+class CatalogSearchInput(Input):
+    BINDINGS = [
+        Binding("down", "focus_results", show=False, priority=True),
+    ]
+
+    def action_focus_results(self) -> None:
+        table = self.screen.query_one("#catalog-items", DataTable)
+        if table.row_count:
+            table.move_cursor(row=0)
+            table.focus()
+
+
 class CatalogScreen(ModalScreen[str | None]):
     DEFAULT_CSS = """
     CatalogScreen { align: center middle; }
@@ -189,6 +202,11 @@ class CatalogScreen(ModalScreen[str | None]):
         width: 68; max-width: 100%; height: 85%; max-height: 100%;
         padding: 0 1; border: round $accent; background: $surface;
     }
+    #catalog-search {
+        height: 1; background: $surface-lighten-1;
+        padding: 0 1; border: none !important;
+    }
+    #catalog-search:focus { background: $surface-lighten-2; }
     #catalog-items { height: 1fr; }
     #catalog-message { height: auto; }
     """
@@ -219,7 +237,11 @@ class CatalogScreen(ModalScreen[str | None]):
             if self.can_add:
                 instructions += " · Enter to add"
             yield Label(instructions)
-            yield Input(placeholder="Search products", id="catalog-search")
+            yield CatalogSearchInput(
+                placeholder="Search products",
+                id="catalog-search",
+                compact=True,
+            )
             yield DataTable(id="catalog-items", cursor_type="row")
             yield Static(id="catalog-message", markup=False)
 
@@ -315,6 +337,15 @@ class CatalogScreen(ModalScreen[str | None]):
     def action_cancel(self) -> None:
         if not self.saving:
             self.dismiss(None)
+
+
+class ColorLegend(Static):
+    DEFAULT_CSS = "ColorLegend { height: auto; }"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "× No color · [✓] Selected", markup=False, id="color-hint"
+        )
 
 
 class ColorTile(Button):
@@ -425,7 +456,6 @@ class ColorPickerScreen(ModalScreen[int | None]):
         margin-right: 1;
     }
     #color-actions Button:focus { text-style: reverse; }
-    #color-hint { height: auto; }
     """
     BINDINGS = [("escape", "cancel", "Cancel")]
 
@@ -438,7 +468,7 @@ class ColorPickerScreen(ModalScreen[int | None]):
         with VerticalScroll(id="color-panel"):
             yield Label(Text(f"Color · {self.product_name}"))
             yield ColorPalette(self.group_id)
-            yield Static("× No color · ✓ Selected", id="color-hint")
+            yield ColorLegend()
             with Horizontal(id="color-actions"):
                 yield Button("Save", id="color-save", compact=True, flat=True)
                 yield Button(

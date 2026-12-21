@@ -446,11 +446,24 @@ def test_catalog_search_add_colors_and_order():
             await pilot.press("c")
             assert isinstance(app.screen, CatalogScreen)
             search = app.screen.query_one("#catalog-search", Input)
-            search.value = "milk"
-            await pilot.pause()
             results = app.screen.query_one("#catalog-items", DataTable)
-            assert results.row_count == 1
-            await pilot.press("enter", "enter")
+            assert search.region.height == 1
+            search.value = "not found"
+            await pilot.pause()
+            assert results.row_count == 0
+            await pilot.press("down")
+            assert search.has_focus
+
+            search.value = "i"
+            await pilot.pause()
+            assert results.row_count == 2
+            await pilot.press("down")
+            assert results.has_focus
+            assert results.cursor_row == 0
+            assert results.get_row_at(0)[0].plain == "Zucchini"
+            await pilot.press("down")
+            assert results.cursor_row == 1
+            await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert not isinstance(app.screen, CatalogScreen)
             assert client.items_by_list["1"][-1].name == "Milk"
@@ -494,6 +507,9 @@ def test_tui_group_edit_updates_catalog_and_resorts():
             assert table.get_row_at(0)[1].plain == "Tea"
             await pilot.press("e")
             assert isinstance(app.screen, EditItemScreen)
+            assert str(app.screen.query_one("#color-hint").content) == (
+                "× No color · [✓] Selected"
+            )
             palette = app.screen.query_one(ColorPalette)
             assert palette.group_id == 7
             from textual.color import Color
@@ -648,6 +664,9 @@ def test_color_can_be_changed_in_catalog_without_adding_item(fails):
             await pilot.pause()
             await pilot.press("enter", "e")
             assert isinstance(app.screen, ColorPickerScreen)
+            assert str(app.screen.query_one("#color-hint").content) == (
+                "× No color · [✓] Selected"
+            )
             palette = app.screen.query_one(ColorPalette)
             assert palette.group_id == 7
             # Navigate the palette from turquoise to green.
