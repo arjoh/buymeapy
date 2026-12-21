@@ -498,6 +498,30 @@ class ColorPickerScreen(ModalScreen[int | None]):
         self.dismiss(None)
 
 
+class ShoppingTable(DataTable):
+    BINDINGS = [
+        Binding("enter", "focus_add", "Add item", show=False),
+    ]
+
+    def action_focus_add(self) -> None:
+        self.screen.query_one("#new-item", Input).focus()
+
+    def action_cursor_down(self) -> None:
+        if self.id == "items" and self.cursor_row >= self.row_count - 1:
+            self.action_focus_add()
+        else:
+            super().action_cursor_down()
+
+
+class NewItemInput(Input):
+    BINDINGS = [
+        Binding("up,escape", "focus_items", show=False, priority=True),
+    ]
+
+    def action_focus_items(self) -> None:
+        self.screen.query_one("#items", DataTable).focus()
+
+
 class ShoppingPanes(Horizontal):
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 72, "narrow")
@@ -550,11 +574,11 @@ class ShoppingApp(App):
         with ShoppingPanes(id="panes"):
             with Vertical(id="list-pane"):
                 yield Label("Shopping lists")
-                yield DataTable(id="lists", cursor_type="row")
+                yield ShoppingTable(id="lists", cursor_type="row")
             with Vertical(id="item-pane"):
                 yield Label("Items", id="item-title")
-                yield DataTable(id="items", cursor_type="row")
-                yield Input(
+                yield ShoppingTable(id="items", cursor_type="row")
+                yield NewItemInput(
                     placeholder="New item · Enter to add", id="new-item"
                 )
         yield Static(id="status", markup=False)
