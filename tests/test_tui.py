@@ -378,8 +378,19 @@ def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
             table.focus()
             await pilot.press("e")
             name = app.screen.query_one("#edit-name", Input)
+            amount = app.screen.query_one("#edit-amount", Input)
+            assert name.region.y == amount.region.y
+            assert name.region.width > amount.region.width
             name.value = "Unsaved name"
+            await pilot.press(":")
+            assert amount.has_focus
+            assert name.value == "Unsaved name"
+            await pilot.press("shift+tab")
             await pilot.resize_terminal(42, 12)
+            async with asyncio.timeout(3):
+                while name.region.y >= amount.region.y:
+                    await pilot.pause(0.05)
+            assert name.region.x == amount.region.x
             assert name.value == "Unsaved name"
             assert name.has_focus
             assert (
@@ -431,7 +442,7 @@ def test_catalog_search_add_colors_and_order():
             assert table.get_row_at(2)[1].plain == "Other"
             assert app.items["1"].group_id == 7
 
-            await pilot.press("g")
+            await pilot.press("c")
             assert isinstance(app.screen, CatalogScreen)
             search = app.screen.query_one("#catalog-search", Input)
             search.value = "milk"
@@ -451,7 +462,7 @@ def test_tui_group_edit_updates_catalog_and_resorts():
     from textual.widgets import DataTable
 
     from buymeapy import GROUP_COLORS
-    from buymeapy.tui import ColorPickerScreen, ShoppingApp
+    from buymeapy.tui import ColorPalette, EditItemScreen, ShoppingApp
 
     async def run():
         class CatalogClient(ShoppingClient):
@@ -460,6 +471,9 @@ def test_tui_group_edit_updates_catalog_and_resorts():
                     CatalogItem(name="Apple", group_id=6),
                     CatalogItem(name="Tea", group_id=7),
                 ]
+
+            async def replace_item(self, *args):
+                pytest.fail("A color-only edit must not change the list item")
 
             async def set_item_group(self, credentials, name, group_id):
                 assert name == "Tea"
@@ -477,14 +491,15 @@ def test_tui_group_edit_updates_catalog_and_resorts():
             table = app.query_one("#items", DataTable)
             table.focus()
             assert table.get_row_at(0)[1].plain == "Tea"
-            await pilot.press("c")
-            assert isinstance(app.screen, ColorPickerScreen)
-            assert app.screen.group_id == 7
+            await pilot.press("e")
+            assert isinstance(app.screen, EditItemScreen)
+            palette = app.screen.query_one(ColorPalette)
+            assert palette.group_id == 7
             await pilot.click("#color-0")
-            assert app.screen.group_id == 0
-            await pilot.click("#color-save")
+            assert palette.group_id == 0
+            await pilot.click("#edit-save")
             await app.workers.wait_for_complete()
-            assert not isinstance(app.screen, ColorPickerScreen)
+            assert not isinstance(app.screen, EditItemScreen)
             assert table.get_row_at(0)[1].plain == "Apple"
             assert table.get_cell("1", "name").style == GROUP_COLORS[6]
             assert table.get_cell("2", "name").style == ""
@@ -548,7 +563,7 @@ def test_catalog_is_cached_across_lists_and_refreshed_when_needed():
             assert reads == [True]
             assert app.catalog_dirty
             app.query_one("#items", DataTable).focus()
-            await pilot.press("g")
+            await pilot.press("c")
             await app.workers.wait_for_complete()
             assert reads == [True, True]
             assert isinstance(app.screen, CatalogScreen)
@@ -565,7 +580,12 @@ def test_color_can_be_changed_in_catalog_without_adding_item(fails):
     from textual.widgets import DataTable, Input, Static
 
     from buymeapy import GROUP_COLORS
-    from buymeapy.tui import CatalogScreen, ColorPickerScreen, ShoppingApp
+    from buymeapy.tui import (
+        CatalogScreen,
+        ColorPalette,
+        ColorPickerScreen,
+        ShoppingApp,
+    )
 
     async def run():
         writes = []
@@ -595,18 +615,19 @@ def test_color_can_be_changed_in_catalog_without_adding_item(fails):
         async with app.run_test() as pilot:
             await app.workers.wait_for_complete()
             assert app.list_id is None
-            await pilot.press("g")
+            await pilot.press("c")
             assert isinstance(app.screen, CatalogScreen)
             catalog = app.screen
             search = catalog.query_one("#catalog-search", Input)
             search.value = "tea"
             await pilot.pause()
-            await pilot.press("enter", "c")
+            await pilot.press("enter", "e")
             assert isinstance(app.screen, ColorPickerScreen)
-            assert app.screen.group_id == 7
+            palette = app.screen.query_one(ColorPalette)
+            assert palette.group_id == 7
             # Navigate the palette from turquoise to green.
             await pilot.press("right")
-            assert app.screen.group_id == 6
+            assert palette.group_id == 6
             await pilot.click("#color-save")
             await app.workers.wait_for_complete()
             assert app.screen is catalog
@@ -656,7 +677,7 @@ def test_catalog_color_change_updates_current_list_without_add():
             await app.workers.wait_for_complete()
             items = app.query_one("#items", DataTable)
             assert items.get_row_at(0)[1].plain == "Tea"
-            await pilot.press("g", "enter", "c")
+            await pilot.press("c", "enter", "e")
             assert isinstance(app.screen, ColorPickerScreen)
             await pilot.click("#color-0")
             await pilot.click("#color-save")
@@ -739,5 +760,75 @@ def test_purchased_items_resort_after_check_and_edit_using_server_timestamp():
             await pilot.press("r")
             await app.workers.wait_for_complete()
             assert order() == ["B", "New", "C", "A"]
+
+    asyncio.run(run())
+
+
+def test_edit_rename_and_color_targets_new_product_and_retries_only_color():
+    from textual.widgets import DataTable, Input, Static
+
+    from buymeapy.tui import ColorPalette, EditItemScreen, ShoppingApp
+
+    async def run():
+        writes = []
+
+        class CatalogClient(ShoppingClient):
+            async def catalog(self, credentials):
+                return [
+                    CatalogItem(name="Coffee", group_id=7),
+                    CatalogItem(name="Tea", group_id=6),
+                ]
+
+            async def replace_item(self, *args):
+                writes.append(("item", args[3], args[4]))
+                return await super().replace_item(*args)
+
+            async def set_item_group(self, credentials, name, group_id):
+                writes.append(("color", name, group_id))
+                if len(writes) == 2:
+                    raise UpstreamError(504, "Timed out")
+                return CatalogItem(name=name, group_id=group_id)
+
+        client = CatalogClient()
+        client.items_by_list["1"] = [Item(id=5, name="Coffee")]
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            await pilot.press("e")
+            name = app.screen.query_one("#edit-name", Input)
+            amount = app.screen.query_one("#edit-amount", Input)
+            palette = app.screen.query_one(ColorPalette)
+            assert palette.group_id == 7
+            assert palette.region.height == 3
+            name.value = "Tea"
+            await pilot.pause()
+            assert palette.group_id == 6
+            assert not palette.explicit
+            await pilot.press(":")
+            assert amount.has_focus
+            amount.value = "2"
+            await pilot.press("tab", "right")
+            assert palette.group_id == 5
+            assert palette.explicit
+            await pilot.press("tab", "enter")
+            await app.workers.wait_for_complete()
+            assert isinstance(app.screen, EditItemScreen)
+            assert "Item saved; color: Timed out" in str(
+                app.screen.query_one("#edit-message", Static).content
+            )
+            assert app.items["5"].name == "Tea"
+            assert app.catalog["Coffee"].group_id == 7
+            assert app.catalog["Tea"].group_id == 6
+            await pilot.click("#edit-save")
+            await app.workers.wait_for_complete()
+            assert not isinstance(app.screen, EditItemScreen)
+            assert app.catalog["Tea"].group_id == 5
+            assert writes == [
+                ("item", "Tea", "2"),
+                ("color", "Tea", 5),
+                ("color", "Tea", 5),
+            ]
 
     asyncio.run(run())
