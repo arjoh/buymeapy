@@ -9,9 +9,27 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.events import Resize
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Input, Label, Static
+from textual.widgets import (
+    Button,
+    DataTable,
+    Footer,
+    Input,
+    Label,
+    Select,
+    Static,
+)
 
-from . import Credentials, Item, UpstreamError
+from . import (
+    GROUP_COLORS,
+    GROUP_ORDER,
+    CatalogItem,
+    Credentials,
+    Item,
+    UpstreamError,
+    effective_group_id,
+    group_sort_key,
+    item_sort_key,
+)
 from .aio import Client
 
 
@@ -112,6 +130,128 @@ class EditItemScreen(ModalScreen[None]):
             form.disabled = False
 
 
+class CatalogScreen(ModalScreen[str | None]):
+    DEFAULT_CSS = """
+    CatalogScreen { align: center middle; }
+    #catalog-panel {
+        width: 68; max-width: 100%; height: 85%; max-height: 100%;
+        padding: 0 1; border: round $accent; background: $surface;
+    }
+    #catalog-items { height: 1fr; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, products: list[CatalogItem]) -> None:
+        super().__init__()
+        self.products = sorted(
+            products, key=lambda p: group_sort_key(p.group_id, p.name)
+        )
+        self.results: dict[str, CatalogItem] = {}
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="catalog-panel"):
+            yield Label("Product catalog · Enter to add")
+            yield Input(placeholder="Search products", id="catalog-search")
+            yield DataTable(id="catalog-items", cursor_type="row")
+
+    def on_mount(self) -> None:
+        self.query_one("#catalog-items", DataTable).add_column("Product")
+        self.show_results("")
+        self.query_one("#catalog-search", Input).focus()
+
+    def show_results(self, query: str) -> None:
+        table = self.query_one("#catalog-items", DataTable)
+        table.clear()
+        self.results = {}
+        for index, product in enumerate(self.products):
+            if query.casefold() not in product.name.casefold():
+                continue
+            key = str(index)
+            self.results[key] = product
+            table.add_row(
+                Text(
+                    product.name, style=GROUP_COLORS.get(product.group_id, "")
+                ),
+                key=key,
+            )
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self.show_results(event.value)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        table = self.query_one("#catalog-items", DataTable)
+        if table.row_count:
+            table.focus()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        product = self.results.get(event.row_key.value)
+        if product is not None:
+            self.dismiss(product.name)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class GroupScreen(ModalScreen[int | None]):
+    DEFAULT_CSS = """
+    GroupScreen { align: center middle; }
+    #group-panel {
+        width: 52; max-width: 100%; height: auto; max-height: 100%;
+        padding: 0 1; border: round $accent; background: $surface;
+    }
+    #group-actions { height: auto; }
+    #group-actions Button {
+        min-width: 0; height: 1; border: none; background: transparent;
+        margin-right: 1;
+    }
+    #group-actions Button:focus { text-style: reverse; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, name: str, group_id: int) -> None:
+        super().__init__()
+        self.product_name = name
+        self.group_id = group_id if group_id in GROUP_ORDER else 0
+
+    def compose(self) -> ComposeResult:
+        options = [
+            (
+                (
+                    Text(f"■  Group {group}", style=GROUP_COLORS[group])
+                    if group
+                    else Text("No group")
+                ),
+                group,
+            )
+            for group in GROUP_ORDER
+        ]
+        with VerticalScroll(id="group-panel"):
+            yield Label(Text(f"Catalog group · {self.product_name}"))
+            yield Label("Applies to this product across all lists.")
+            yield Select(
+                options,
+                value=self.group_id,
+                allow_blank=False,
+                id="catalog-group",
+            )
+            with Horizontal(id="group-actions"):
+                yield Button("Save", id="group-save", compact=True, flat=True)
+                yield Button(
+                    "Cancel", id="group-cancel", compact=True, flat=True
+                )
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "group-save":
+            value = self.query_one("#catalog-group", Select).value
+            if isinstance(value, int):
+                self.dismiss(value)
+        else:
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class ShoppingPanes(Horizontal):
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 72, "narrow")
@@ -134,6 +274,8 @@ class ShoppingApp(App):
         ("space", "toggle_item", "Check item"),
         ("a", "focus_add", "Add item"),
         ("e", "edit_item", "Edit item"),
+        ("c", "open_catalog", "Catalog"),
+        ("g", "edit_group", "Group"),
         ("r", "refresh_items", "Refresh"),
         ("ctrl+q", "quit", "Quit"),
     ]
@@ -152,6 +294,9 @@ class ShoppingApp(App):
         self.list_id: str | None = None
         self.selected_list_id: str | None = None
         self.items: dict[str, Item] = {}
+        self.catalog: dict[str, CatalogItem] = {}
+        self.catalog_error = ""
+        self.catalog_dirty = True
         self.pending_checks: dict[str, bool] = {}
         self.busy = False
 
@@ -204,6 +349,7 @@ class ShoppingApp(App):
                     422, "Buy Me a Pie rejected the account credentials"
                 )
             lists = await self.client.lists(self.credentials)
+            await self.load_catalog()
             initial_list_id = str(lists[0].id) if lists else None
             self.selected_list_id = initial_list_id
             table = self.query_one("#lists", DataTable)
@@ -235,6 +381,47 @@ class ShoppingApp(App):
             Text.assemble("Items · ", name)
         )
 
+    async def load_catalog(self) -> None:
+        try:
+            products = await self.client.catalog(self.credentials)
+        except UpstreamError as error:
+            self.catalog = {}
+            self.catalog_error = f"Catalog unavailable: {error.detail}"
+            self.catalog_dirty = True
+        else:
+            self.catalog = {product.name: product for product in products}
+            self.catalog_error = ""
+            self.catalog_dirty = False
+
+    def render_items(
+        self, table: DataTable, *, row: int = 0, selected_id: str | None = None
+    ) -> None:
+        ordered = sorted(
+            self.items.values(),
+            key=lambda item: item_sort_key(item, self.catalog),
+        )
+        table.clear()
+        for index, item in enumerate(ordered):
+            key = str(item.id)
+            group_id = effective_group_id(item, self.catalog)
+            table.add_row(
+                "✓" if item.purchased else "",
+                Text(item.name, style=GROUP_COLORS.get(group_id, "")),
+                Text(item.amount),
+                key=key,
+            )
+            if key == selected_id:
+                row = index
+        if ordered:
+            table.move_cursor(row=min(row, len(ordered) - 1))
+
+    def current_row_id(self, table: DataTable) -> str | None:
+        if not table.row_count:
+            return None
+        return table.coordinate_to_cell_key(
+            table.cursor_coordinate
+        ).row_key.value
+
     async def show_items(
         self, list_id: str, *, row: int | None = None
     ) -> None:
@@ -245,17 +432,10 @@ class ShoppingApp(App):
         self.set_list_title(list_id)
         self.list_id = list_id
         self.items = {str(item.id): item for item in items}
-        table.clear()
-        for key, item in self.items.items():
-            table.add_row(
-                "✓" if item.purchased else "",
-                Text(item.name),
-                Text(item.amount),
-                key=key,
-            )
-        if items:
-            table.move_cursor(row=min(row, len(items) - 1))
-        self.status("" if items else "No items in this list")
+        self.render_items(table, row=row)
+        self.status(
+            self.catalog_error or ("" if items else "No items in this list")
+        )
 
     def on_data_table_row_highlighted(
         self, event: DataTable.RowHighlighted
@@ -263,7 +443,13 @@ class ShoppingApp(App):
         if event.data_table.id == "lists" and event.row_key.value is not None:
             self.select_list(event.row_key.value)
 
-    def select_list(self, list_id: str, *, refresh: bool = False) -> None:
+    def select_list(
+        self,
+        list_id: str,
+        *,
+        refresh: bool = False,
+        refresh_catalog: bool = False,
+    ) -> None:
         if list_id == self.selected_list_id and not refresh:
             return
         self.selected_list_id = list_id
@@ -277,11 +463,15 @@ class ShoppingApp(App):
         table.clear()
         self.set_list_title(list_id)
         self.status("Loading items…")
-        self.load_selected_list(list_id, row)
+        self.load_selected_list(list_id, row, refresh_catalog=refresh_catalog)
 
     @work(exclusive=True, group="list-selection")
-    async def load_selected_list(self, list_id: str, row: int) -> None:
+    async def load_selected_list(
+        self, list_id: str, row: int, *, refresh_catalog: bool = False
+    ) -> None:
         try:
+            if refresh_catalog:
+                await self.load_catalog()
             await self.show_items(list_id, row=row)
         except UpstreamError as error:
             self.report_error(error)
@@ -299,7 +489,9 @@ class ShoppingApp(App):
         if self.selected_list_id is None:
             self.load_lists()
         else:
-            self.select_list(self.selected_list_id, refresh=True)
+            self.select_list(
+                self.selected_list_id, refresh=True, refresh_catalog=True
+            )
 
     def action_focus_add(self) -> None:
         self.query_one("#new-item", Input).focus()
@@ -319,7 +511,84 @@ class ShoppingApp(App):
             await self.client.add_item(self.credentials, list_id, name, "")
             if field.value.strip() == name:
                 field.clear()
+            if name not in self.catalog:
+                self.catalog_dirty = True
             await self.show_items(list_id)
+        except UpstreamError as error:
+            self.report_error(error)
+        finally:
+            self.busy = False
+            self.open_deferred_list(list_id)
+
+    def action_open_catalog(self) -> None:
+        if self.busy or self.pending_checks or self.list_id is None:
+            return
+        if self.catalog_dirty:
+            self.refresh_and_open_catalog()
+        else:
+            self.open_catalog_screen()
+
+    def open_catalog_screen(self) -> None:
+        self.push_screen(
+            CatalogScreen(list(self.catalog.values())), self.catalog_selected
+        )
+
+    @work
+    async def refresh_and_open_catalog(self) -> None:
+        if self.busy or self.pending_checks or self.list_id is None:
+            return
+        self.busy = True
+        list_id = self.list_id
+        self.status("Loading product catalog…")
+        try:
+            await self.load_catalog()
+            self.render_items(
+                self.query_one("#items", DataTable),
+                selected_id=self.current_row_id(
+                    self.query_one("#items", DataTable)
+                ),
+            )
+            self.status(self.catalog_error)
+            if not self.catalog_error and self.selected_list_id == list_id:
+                self.open_catalog_screen()
+        finally:
+            self.busy = False
+            self.open_deferred_list(list_id)
+
+    def catalog_selected(self, name: str | None) -> None:
+        if name is not None:
+            field = self.query_one("#new-item", Input)
+            self.add_item(name, field)
+
+    def action_edit_group(self) -> None:
+        if self.busy or self.pending_checks or self.list_id is None:
+            return
+        item = self.selected_item()
+        if item is not None:
+            self.push_screen(
+                GroupScreen(item.name, effective_group_id(item, self.catalog)),
+                partial(self.group_selected, item),
+            )
+
+    def group_selected(self, item: Item, group_id: int | None) -> None:
+        if group_id is not None:
+            self.save_group(item, group_id)
+
+    @work
+    async def save_group(self, item: Item, group_id: int) -> None:
+        if self.busy or self.pending_checks or self.list_id is None:
+            return
+        self.busy = True
+        list_id = self.list_id
+        self.status("Saving catalog group…")
+        try:
+            product = await self.client.set_item_group(
+                self.credentials, item.name, group_id
+            )
+            self.catalog[product.name] = product
+            table = self.query_one("#items", DataTable)
+            self.render_items(table, selected_id=str(item.id))
+            self.status(self.catalog_error)
         except UpstreamError as error:
             self.report_error(error)
         finally:
@@ -360,11 +629,11 @@ class ShoppingApp(App):
         await self.client.replace_item(
             self.credentials, list_id, item.id, name, amount, item.purchased
         )
+        if name != item.name and name not in self.catalog:
+            self.catalog_dirty = True
         item.name = name
         item.amount = amount
-        row = str(item.id)
-        table.update_cell(row, "name", Text(name), update_width=True)
-        table.update_cell(row, "amount", Text(amount), update_width=True)
+        self.render_items(table, selected_id=str(item.id))
 
     def action_toggle_item(self) -> None:
         if self.busy or self.list_id is None:
@@ -414,6 +683,8 @@ class ShoppingApp(App):
                     row, "purchased", "✓" if item.purchased else ""
                 )
 
+        # Do not move rows until the entire optimistic check queue is settled.
+        self.render_items(table, selected_id=self.current_row_id(table))
         if last_error:
             self.report_error(last_error)
         else:

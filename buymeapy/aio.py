@@ -1,11 +1,12 @@
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 import httpx2
 from pydantic import TypeAdapter, ValidationError
 
-from .models import Credentials, Item, ShoppingList, UpstreamError
+from .models import CatalogItem, Credentials, Item, ShoppingList, UpstreamError
 
 BASE_URL = "https://api.buymeapie.com"
 WEB_ORIGIN = "https://app.buymeapie.com"
@@ -18,6 +19,18 @@ def _resource_id(value: int | str) -> str:
     if not re.fullmatch(ID_PATTERN, resource_id):
         raise ValueError(f"Invalid Buy Me a Pie resource ID: {resource_id!r}")
     return resource_id
+
+
+def _catalog_path(name: str) -> str:
+    if not name.strip() or name in {".", ".."}:
+        raise ValueError("Invalid catalog product name")
+    return f"/unique_items/{quote(name, safe='')}"
+
+
+def _validate_group_id(group_id: int) -> int:
+    if type(group_id) is not int or not 0 <= group_id <= 28:
+        raise ValueError("group_id must be an integer from 0 to 28")
+    return group_id
 
 
 class Client:
@@ -49,7 +62,8 @@ class Client:
         except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 401 or (
-                status == 403 and path in {LOGIN_URL, "/lists"}
+                status == 403
+                and path in {LOGIN_URL, "/lists", "/unique_items"}
             ):
                 raise UpstreamError(
                     422, "Buy Me a Pie rejected the account credentials"
@@ -134,20 +148,84 @@ class Client:
                     502, "Unexpected Buy Me a Pie response"
                 ) from None
 
+    async def catalog(self, credentials: Credentials) -> list[CatalogItem]:
+        """Get non-deleted products from the account-wide catalog."""
+        async with self.session(credentials) as client:
+            response = await self.request(client, "GET", "/unique_items")
+            try:
+                entries = TypeAdapter(list[dict]).validate_json(
+                    response.content
+                )
+                return [
+                    CatalogItem.model_validate(entry)
+                    for entry in entries
+                    if not entry.get("deleted")
+                ]
+            except ValidationError:
+                raise UpstreamError(
+                    502, "Unexpected Buy Me a Pie response"
+                ) from None
+
+    async def put_catalog_item(
+        self, credentials: Credentials, item: CatalogItem
+    ) -> CatalogItem:
+        """Create or replace catalog metadata for an exact product name."""
+        path = _catalog_path(item.name)
+        async with self.session(credentials) as client:
+            response = await self.request(
+                client,
+                "PUT",
+                path,
+                json={
+                    "group_id": _validate_group_id(item.group_id),
+                    "permanent": item.permanent,
+                    "use_count": item.use_count,
+                },
+            )
+            return self.parse(response, CatalogItem)
+
+    async def set_item_group(
+        self, credentials: Credentials, name: str, group_id: int
+    ) -> CatalogItem:
+        """Set the account-wide group, preserving existing catalog metadata."""
+        _catalog_path(name)
+        _validate_group_id(group_id)
+        entries = await self.catalog(credentials)
+        item = next(
+            (entry for entry in entries if entry.name == name),
+            CatalogItem(name=name),
+        )
+        return await self.put_catalog_item(
+            credentials, item.model_copy(update={"group_id": group_id})
+        )
+
+    async def delete_catalog_item(
+        self, credentials: Credentials, name: str
+    ) -> None:
+        """Delete a catalog product (may remove it from all shopping lists)."""
+        path = _catalog_path(name)
+        async with self.session(credentials) as client:
+            await self.request(client, "DELETE", path)
+
     async def add_item(
         self,
         credentials: Credentials,
         list_id: int | str,
         name: str,
         amount: str,
+        *,
+        group_id: int | None = None,
     ) -> Item:
         list_id = _resource_id(list_id)
+        payload = {"title": name, "amount": amount, "is_purchased": False}
+        if group_id is not None:
+            payload["group_id"] = _validate_group_id(group_id)
         async with self.session(credentials) as client:
             response = await self.request(
                 client,
                 "POST",
                 f"/lists/{list_id}/items",
-                json={"title": name, "amount": amount, "is_purchased": False},
+                json=payload,
             )
             return self.parse(response, Item)
 
@@ -159,19 +237,20 @@ class Client:
         name: str,
         amount: str,
         purchased: bool,
+        *,
+        group_id: int | None = None,
     ) -> None:
         list_id = _resource_id(list_id)
         item_id = _resource_id(item_id)
+        payload = {"title": name, "amount": amount, "is_purchased": purchased}
+        if group_id is not None:
+            payload["group_id"] = _validate_group_id(group_id)
         async with self.session(credentials) as client:
             await self.request(
                 client,
                 "PUT",
                 f"/lists/{list_id}/items/{item_id}",
-                json={
-                    "title": name,
-                    "amount": amount,
-                    "is_purchased": purchased,
-                },
+                json=payload,
             )
 
     async def delete_item(

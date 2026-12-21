@@ -5,7 +5,7 @@ from typing import Any
 import httpx2
 
 from . import aio
-from .models import Credentials, Item, ShoppingList
+from .models import CatalogItem, Credentials, Item, ShoppingList
 
 
 def _run[**P, T](
@@ -50,14 +50,39 @@ class Client:
     ) -> list[Item]:
         return _run(self._client.items, credentials, list_id)
 
+    def catalog(self, credentials: Credentials) -> list[CatalogItem]:
+        return _run(self._client.catalog, credentials)
+
+    def put_catalog_item(
+        self, credentials: Credentials, item: CatalogItem
+    ) -> CatalogItem:
+        return _run(self._client.put_catalog_item, credentials, item)
+
+    def set_item_group(
+        self, credentials: Credentials, name: str, group_id: int
+    ) -> CatalogItem:
+        return _run(self._client.set_item_group, credentials, name, group_id)
+
+    def delete_catalog_item(self, credentials: Credentials, name: str) -> None:
+        _run(self._client.delete_catalog_item, credentials, name)
+
     def add_item(
         self,
         credentials: Credentials,
         list_id: int | str,
         name: str,
         amount: str,
+        *,
+        group_id: int | None = None,
     ) -> Item:
-        return _run(self._client.add_item, credentials, list_id, name, amount)
+        return _run(
+            self._client.add_item,
+            credentials,
+            list_id,
+            name,
+            amount,
+            group_id=group_id,
+        )
 
     def replace_item(
         self,
@@ -67,6 +92,8 @@ class Client:
         name: str,
         amount: str,
         purchased: bool,
+        *,
+        group_id: int | None = None,
     ) -> None:
         _run(
             self._client.replace_item,
@@ -76,6 +103,7 @@ class Client:
             name,
             amount,
             purchased,
+            group_id=group_id,
         )
 
     def delete_item(

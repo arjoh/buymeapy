@@ -2,7 +2,13 @@ import asyncio
 
 import pytest
 
-from buymeapy import Credentials, Item, ShoppingList, UpstreamError
+from buymeapy import (
+    CatalogItem,
+    Credentials,
+    Item,
+    ShoppingList,
+    UpstreamError,
+)
 
 pytest.importorskip("textual")
 pytest.importorskip("keyring")
@@ -17,6 +23,9 @@ class ShoppingClient:
             ShoppingList(id=1, name="Groceries"),
             ShoppingList(id=2, name="Tea"),
         ]
+
+    async def catalog(self, credentials):
+        return []
 
     async def items(self, credentials, list_id):
         return [item.model_copy() for item in self.items_by_list[list_id]]
@@ -388,5 +397,164 @@ def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
             assert lists.region.y == items.region.y
             assert lists.region.x < items.region.x
             assert table.get_cell("5", "name").plain == "[red]Coffee"
+
+    asyncio.run(run())
+
+
+def test_catalog_search_add_colors_and_order():
+    from textual.widgets import DataTable, Input
+
+    from buymeapy import GROUP_COLORS
+    from buymeapy.tui import CatalogScreen, ShoppingApp
+
+    async def run():
+        class CatalogClient(ShoppingClient):
+            async def catalog(self, credentials):
+                return [
+                    CatalogItem(name="Zucchini", group_id=7),
+                    CatalogItem(name="Apple", group_id=6),
+                    CatalogItem(name="Milk", group_id=3),
+                ]
+
+        client = CatalogClient()
+        client.items_by_list["1"] = [
+            Item(id=1, name="Apple", group_id=7),
+            Item(id=2, name="Zucchini", group_id=1),
+            Item(id=3, name="Other"),
+        ]
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            assert table.get_row_at(0)[1].plain == "Zucchini"
+            assert table.get_cell("1", "name").style == GROUP_COLORS[6]
+            assert table.get_row_at(2)[1].plain == "Other"
+            assert app.items["1"].group_id == 7
+
+            await pilot.press("c")
+            assert isinstance(app.screen, CatalogScreen)
+            search = app.screen.query_one("#catalog-search", Input)
+            search.value = "milk"
+            await pilot.pause()
+            results = app.screen.query_one("#catalog-items", DataTable)
+            assert results.row_count == 1
+            await pilot.press("enter", "enter")
+            await app.workers.wait_for_complete()
+            assert not isinstance(app.screen, CatalogScreen)
+            assert client.items_by_list["1"][-1].name == "Milk"
+            assert table.get_cell("6", "name").style == GROUP_COLORS[3]
+
+    asyncio.run(run())
+
+
+def test_tui_group_edit_updates_catalog_and_resorts():
+    from textual.widgets import DataTable, Select
+
+    from buymeapy import GROUP_COLORS
+    from buymeapy.tui import GroupScreen, ShoppingApp
+
+    async def run():
+        class CatalogClient(ShoppingClient):
+            async def catalog(self, credentials):
+                return [
+                    CatalogItem(name="Apple", group_id=6),
+                    CatalogItem(name="Tea", group_id=7),
+                ]
+
+            async def set_item_group(self, credentials, name, group_id):
+                assert name == "Tea"
+                assert group_id == 0
+                return CatalogItem(name=name, group_id=group_id)
+
+        client = CatalogClient()
+        client.items_by_list["1"] = [
+            Item(id=1, name="Apple", group_id=7),
+            Item(id=2, name="Tea", group_id=3),
+        ]
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            table.focus()
+            assert table.get_row_at(0)[1].plain == "Tea"
+            await pilot.press("g")
+            assert isinstance(app.screen, GroupScreen)
+            select = app.screen.query_one("#catalog-group", Select)
+            assert select.value == 7
+            select.value = 0
+            await pilot.click("#group-save")
+            await app.workers.wait_for_complete()
+            assert not isinstance(app.screen, GroupScreen)
+            assert table.get_row_at(0)[1].plain == "Apple"
+            assert table.get_cell("1", "name").style == GROUP_COLORS[6]
+            assert table.get_cell("2", "name").style == ""
+            assert app.items["2"].group_id == 3
+
+    asyncio.run(run())
+
+
+def test_tui_catalog_error_falls_back_to_raw_item_groups():
+    from textual.widgets import DataTable, Static
+
+    from buymeapy import GROUP_COLORS
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        class CatalogClient(ShoppingClient):
+            async def catalog(self, credentials):
+                raise UpstreamError(504, "Buy Me a Pie timed out")
+
+        client = CatalogClient()
+        client.items_by_list["1"] = [Item(id=5, name="Coffee", group_id=7)]
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test():
+            await app.workers.wait_for_complete()
+            table = app.query_one("#items", DataTable)
+            assert table.get_cell("5", "name").style == GROUP_COLORS[7]
+            assert "Catalog unavailable" in str(
+                app.query_one("#status", Static).content
+            )
+
+    asyncio.run(run())
+
+
+def test_catalog_is_cached_across_lists_and_refreshed_when_needed():
+    from textual.widgets import DataTable
+
+    from buymeapy.tui import CatalogScreen, ShoppingApp
+
+    async def run():
+        reads = []
+
+        class CatalogClient(ShoppingClient):
+            async def catalog(self, credentials):
+                reads.append(True)
+                return [
+                    CatalogItem(name=item.name, group_id=6)
+                    for items in self.items_by_list.values()
+                    for item in items
+                ]
+
+        client = CatalogClient()
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            assert reads == [True]
+            await pilot.press("down")
+            await app.workers.wait_for_complete()
+            assert reads == [True]
+            await pilot.press("a", "t", "e", "a", "enter")
+            await app.workers.wait_for_complete()
+            assert reads == [True]
+            assert app.catalog_dirty
+            app.query_one("#items", DataTable).focus()
+            await pilot.press("c")
+            await app.workers.wait_for_complete()
+            assert reads == [True, True]
+            assert isinstance(app.screen, CatalogScreen)
+            assert "tea" in app.catalog
+            await pilot.press("escape", "r")
+            await app.workers.wait_for_complete()
+            assert reads == [True, True, True]
 
     asyncio.run(run())
