@@ -2,93 +2,44 @@
 
 ## Development
 
-- Start from `develop` and open a PR into `develop`.
-- Do not bump the patch version in ordinary development PRs. CI only requires a valid version on `develop`. After merging, the version workflow commits a Poetry patch bump directly to `develop` if the merge did not increase the version. An explicitly higher major, minor or patch version is preserved. No separate version PR is created.
-- Use Python 3.14 for local development and run the formatting, lint, test, and build checks before asking for review. Keep package code compatible with Python 3.12 (including the Black target). Development CI runs on Python 3.12; release CI also tests 3.13 and 3.14.
-
-Set up the local development environment and run the tests:
+Start on `develop` and open a PR against `develop`. Fetch full history and tags, including `origin/main`. Use Python 3.14 locally and keep the code compatible with Python 3.12. Development CI verifies Python 3.12. Release PRs and commits on `main` also verify Python 3.13 and 3.14.
 
 ```sh
+git fetch origin --tags
 poetry env use 3.14
 poetry sync --extras tui
 poetry run pre-commit install
 poetry run pytest
-```
-
-To manually check the built distributions when needed:
-
-```sh
+poetry check --lock
 poetry build
 poetry run twine check --strict dist/*
 ```
 
+Poetry installs the pinned project versioning plugin. Stable versions come from canonical `vMAJOR.MINOR.PATCH` tags on the first-parent history of `main`. On the tagged commit, distributions use the exact stable version. An untagged `main` build proposes the next patch with an `rcN` suffix, where `N` is the number of mainline commits since the stable tag. On `develop`, a build after `v0.1.8` uses `0.2.0bN`. Here `N` counts first-parent commits outside the history of the tagged merge's reviewed develop parent, including squash or rebase commits. A feature build also carries its commit SHA as a PEP 440 local version. Neither the beta nor the candidate determines the owner’s next stable version. After the same commit is released, builds from that tag use the released version.
+
 ## Stable releases
 
-- `develop` is the default branch. The stable branch `main` starts at the shared initial commit. That baseline precedes the first release.
-- A release PR goes from this repository's `develop` into `main`. Repository owner `arjoh` authorizes the release by reviewing the exact changes and green CI, then merging with **Create a merge commit**. The merged version must be strictly higher than the version already on `main`; any major, minor or patch increase is accepted. No additional release-specific bump is required.
-- Keep release PRs owner-controlled. Before merging, review the head commit again if `develop` advanced. Any release tag or package publication belongs to the owner-authorized release workflow.
+1. Open a release PR from this repository's `develop` to `main`. Verify the exact reviewed head and required green checks. Only `arjoh` merges it, using **Create a merge commit**. Wait for the required `verify` job on the new `main` commit.
+2. Choose a strictly newer stable version. Use a patch for compatible fixes and a minor for compatible features, including while the project is pre-1.0. Choose a major version for incompatible changes to the supported interface.
+3. From an owner-controlled terminal, run `scripts/create-release-tag.sh`. The script reads remote refs, suggests a patch and minor, displays the version and exact target SHA, and requires confirmation. Use `--dry-run` to inspect the proposed action without dispatching. In the GitHub UI, run **Authorize stable version** from `main` and supply the version without `v` and the full reviewed main SHA.
+4. As `arjoh`, check the version and SHA again on the workflow run and approve the `release-tag` environment. The workflow revalidates the merge, CI, previous release and live main SHA. The dedicated release app pushes the immutable tag at the chosen SHA. Merging alone never creates a stable tag or publishes.
+5. The tag starts **Stable release**. It verifies the tag, source approvals and CI, builds once, checks distributions with Twine and tests the installed wheel outside the checkout. The workflow retains one wheel and sdist and uses their SHA-256 digests throughout. It drafts the GitHub Release, publishes on PyPI via Trusted Publishing and then publishes the GitHub Release. Release notes span the develop commits since the previous published stable tag, even if several main merges occurred between releases.
 
-## GitHub rules
+For retries use **Re-run failed jobs** on the same Actions run. A partially completed run resumes only missing files after comparing existing digests. PyPI metadata verification retries for up to ten minutes. If an artifact expired and rebuilt bytes differ, recover the original artifact before retrying.
 
-Require PRs, up-to-date `verify` checks and resolved review threads on both branches. Keep the existing protections and empty bypass list on `main`. On `develop`, enforce branch deletion and force-push protections in their own ruleset with an empty bypass list. Give only the dedicated version app an always-allow bypass for the separate `develop` PR and required-check ruleset.
+## Repository administrator setup
 
-The following settings require repository administration:
+Keep both branches' required PRs and up-to-date `verify` checks, review thread requirements, and protections against deletion and force pushes. Keep `main` merge-commit-only and its separate owner-only update rule. Preserve the two active tag rulesets: only the dedicated release app bypasses creation for `v*`, and nobody can bypass updates and deletions. The Actions token never gets a tag bypass.
 
-1. Add a `main`-only branch ruleset requiring merge commits for PRs. Keep squash and rebase unavailable on `main`.
-2. Restrict updates to `main` in a separate `main`-only ruleset. Where supported, grant PR-only bypass for the update restriction to the repository administrator role after verifying that `arjoh` is its sole holder. Keep the main PR and CI rules in a ruleset with no bypass. If GitHub cannot scope the restriction to the owner, keep release merge access limited to the owner through repository access.
-3. Before enabling publication, configure a `v*` tag creation ruleset that admits only the approved release identity. Use a separate tag ruleset to deny updates and deletions so the creation exception cannot bypass immutability.
+Before merging this versioning migration into `main`, the owner must approve and configure these environment changes:
 
-The required `verify` check validates the release PR source and version. Maintainers should review edits to CI and its policy script as part of normal PR review. The branch and tag settings establish repository permissions. Owner review of the exact PR head establishes release authorization, without requiring the owner to approve their own PR in GitHub.
+- Create `release-tag` with deployment restricted to the branch `main`, `arjoh` as its sole required reviewer, and administrator bypass disabled. Leave **Prevent self-review** off so the sole owner can approve the dispatch. Use credentials dedicated to this environment from the existing release app, with repository Contents read/write and the existing creation-only tag bypass.
+- Move the `RELEASE_APP_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret from `github-release` to `release-tag` at cutover. Set repository variable `RELEASE_APP_BOT_LOGIN` to the release app's exact bot login, including `[bot]`. Keep the owner's dispatch credentials away from agents and automation.
+- Change `github-release` and `pypi` to allow deployment only from stable version tag refs. GitHub environment filters use glob patterns, so select tag pattern `v[0-9]*.[0-9]*.[0-9]*` and keep canonical version validation in the workflow. Preserve the production PyPI Trusted Publisher for owner `arjoh`, repository `buymeapy`, workflow `release.yml`, environment `pypi`. No permanent publishing token is needed.
+- Once the removal of the version-bump workflow is on `develop` and any old runs have finished, retire only the dedicated development version app bypass on the `develop` PR/CI ruleset, its `VERSION_APP_ID` and `VERSION_APP_PRIVATE_KEY`, and its installation. Keep the release app and all protections.
 
-## Automatic development version bumps
+Verify the actual environment restrictions at cutover and confirm that the first owner-authorized app tag push starts **Stable release**. If the run does not start, inspect the tag push and workflow state before taking further release action. Leave any incomplete tag in place and recover the original run or artifacts.
 
-The workflow compares the versions immediately before and after each merge to `develop`, including squash and rebase merges. If the merge already raised the version, the workflow skips the bump. Otherwise it runs `poetry version patch` and commits only `pyproject.toml` directly to `develop`. The app's own pushes are excluded from version bumping.
+## TestPyPI rehearsal
 
-Repository administrator setup: install the private `buymeapy-development-version` GitHub App only on this repository with Contents read and write permission. Set the Actions variable `VERSION_APP_ID` and secret `VERSION_APP_PRIVATE_KEY`. Do not grant the general GitHub Actions identity or the development agent a bypass. Restrict changes to the version workflow through ordinary reviewed PRs. GitHub rulesets cannot restrict the app bypass to a particular file; keep its private key exclusive to the trusted version job. The app-token push triggers normal post-push CI. The jobs run one at a time. If a merge advances the branch during a bump, the job fetches the latest head and retries with a regular push. Each bump commit records its source merge so reruns cannot apply it twice.
-
-The workflow requires the app and ruleset configuration before it can operate. No exception applies to main or release tags.
-
-## Release automation and rehearsal
-
-Development CI runs linting and unit tests on Python 3.12. The release PR to
-`main` additionally tests 3.13 and 3.14. A successful owner-approved merge
-commit from this repository's `develop` starts `release.yml`. It validates
-the merge commit and PR's merging actor, builds once on Python 3.12,
-validates both distributions and functionally tests the installed wheel
-(including the TUI using mocks). The same artifacts are used for GitHub
-and PyPI; a GitHub Release is drafted before PyPI and published afterwards.
-No workflow on develop can publish to production.
-
-Configure repository environments:
-- `github-release`: only the branch `main`; environment variable
-  `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`. A separate private
-  release GitHub App installed solely on this repository needs Contents
-  read/write and bypass on the `v*` **creation-only** ruleset, never
-  on branch rules or on the immutable tag ruleset.
-- `pypi`: only the branch `main`; Trusted Publisher on pypi.org:
-  project `buymeapy`, owner `arjoh`, repo `buymeapy`, workflow
-  `release.yml`, environment `pypi`. No permanent PyPI token.
-- `testpypi`: only `develop` and `rehearsal/testpypi`; separate Trusted
-  Publisher on test.pypi.org, same owner/repo/project, workflow
-  `testpypi.yml`, environment `testpypi`.
-
-For the rehearsal, run **TestPyPI rehearsal** against develop or push an
-owner-approved test commit to `rehearsal/testpypi` before merging the
-preparatory PR. It uses a unique PEP 440 development version with the
-Actions run ID and no Git tag or GitHub Release. It tests the wheel before
-upload, verifies both TestPyPI SHA-256 digests and installs the TestPyPI
-wheel with dependencies exclusively from production PyPI. Test packages
-must not be uploaded to production.
-
-Release notes use the categorized labels in `.github/release.yml` and PRs
-merged to develop between the previous stable merge and approved develop
-head, including squash or rebase commits; release PRs themselves are omitted.
-The first release compares to the initial main baseline.
-
-For retries use **Re-run failed jobs** on the same Actions run. The build job
-reuses its retained artifact if present; never upload another build over
-existing bytes. A partially completed run resumes missing files only after
-comparing all already-published digests. A mismatched tag, unexpected artifact
-or hash mismatch stops publication; investigate, do not overwrite or delete
-the released version. If the artifact has expired and the recreated bytes
-differ, recover the original artifact rather than publishing a new build.
+Keep the separate TestPyPI Trusted Publisher for `testpypi.yml` and environment `testpypi`, restricted to `develop` and `rehearsal/testpypi`. The owner can run **TestPyPI rehearsal** against a permitted ref. It builds a test-only PEP 440 development version with the Actions run ID, validates the wheel, verifies both TestPyPI digests and installs the TestPyPI wheel with dependencies sourced from PyPI. It creates no stable tag or GitHub Release. To build the rehearsal artifacts locally without uploading, set `BUYMEAPY_TEST_RUN` to a positive run ID and run `poetry build`.

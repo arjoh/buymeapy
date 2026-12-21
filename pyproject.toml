@@ -1,7 +1,7 @@
 
 [project]
 name = "buymeapy"
-version = "0.1.8"
+dynamic = ["version"]
 description = "Unofficial Python client for Buy Me a Pie shopping lists"
 authors = [{ name = "Arjo Hooimeijer" }]
 readme = "README.md"
@@ -29,6 +29,18 @@ buymeapy = "buymeapy.cli:main"
 Repository = "https://github.com/arjoh/buymeapy"
 Issues = "https://github.com/arjoh/buymeapy/issues"
 
+[tool.poetry]
+version = "0.0.0"
+
+[tool.poetry.requires-plugins]
+poetry-dynamic-versioning = { version = "1.10.0", extras = ["plugin"] }
+
+[tool.poetry-dynamic-versioning]
+enable = true
+vcs = "git"
+format-jinja-imports = [{ module = "subprocess", item = "check_output" }, { module = "sys", item = "executable" }]
+format-jinja = "{{ check_output([executable, '.github/git_version.py'], text=true).strip() }}"
+
 [tool.poetry.group.dev.dependencies]
 black = "^26.10.1"
 flake8 = "^7.5.0"
@@ -40,8 +52,8 @@ pytest-cov = "^7.1.0"
 twine = "^6.2.0"
 
 [build-system]
-requires = ["poetry-core>=2.5,<3"]
-build-backend = "poetry.core.masonry.api"
+requires = ["poetry-core>=2.5,<3", "poetry-dynamic-versioning==1.10.0"]
+build-backend = "poetry_dynamic_versioning.backend"
 
 [tool.black]
 line-length = 79

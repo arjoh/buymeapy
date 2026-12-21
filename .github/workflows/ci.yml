@@ -24,7 +24,9 @@ jobs:
       - name: Check pull request branch and version
         if: github.event_name == 'pull_request' && matrix.python == '3.12'
         run: python .github/check_pr.py
-      - run: pipx install poetry==2.5.2
+      - run: |
+          pipx install poetry==2.5.2
+          pipx inject poetry 'poetry-dynamic-versioning[plugin]==1.10.0'
       - run: poetry env use "$(command -v python)"
       - run: poetry check --lock
       - if: matrix.python == '3.12'
@@ -32,6 +34,8 @@ jobs:
       - if: matrix.python == '3.12'
         run: poetry run buymeapy --help
       - run: poetry sync --extras tui
+      - if: matrix.python == '3.12'
+        run: test "$(poetry version --short)" = "$(python .github/git_version.py)"
       - if: matrix.python == '3.12'
         run: poetry run isort --check-only .
       - if: matrix.python == '3.12'
