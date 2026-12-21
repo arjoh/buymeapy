@@ -31,7 +31,7 @@ def test_sync_client_supports_all_operations():
             return httpx2.Response(
                 200,
                 json=[
-                    {"id": 7, "title": "Coffee"},
+                    {"id": 7, "title": "Coffee", "updated_at": 123},
                     {"id": 8, "title": "Tea", "deleted": True},
                 ],
             )
@@ -44,11 +44,14 @@ def test_sync_client_supports_all_operations():
     shopping_list = client.create_list(CREDENTIALS, "Groceries")
     item = client.add_item(CREDENTIALS, shopping_list.id, "Coffee", "1")
     assert item.id == 7
-    assert [
-        entry.id for entry in client.items(CREDENTIALS, shopping_list.id)
-    ] == [item.id]
-    client.replace_item(
-        CREDENTIALS, shopping_list.id, item.id, "Coffee", "2", True
+    items = client.items(CREDENTIALS, shopping_list.id)
+    assert [entry.id for entry in items] == [item.id]
+    assert items[0].updated_at == 123
+    assert (
+        client.replace_item(
+            CREDENTIALS, shopping_list.id, item.id, "Coffee", "2", True
+        )
+        is None
     )
     client.delete_item(CREDENTIALS, shopping_list.id, item.id)
     client.delete_list(CREDENTIALS, shopping_list.id)
