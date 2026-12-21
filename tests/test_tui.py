@@ -448,6 +448,10 @@ def test_catalog_search_add_colors_and_order():
             search = app.screen.query_one("#catalog-search", Input)
             results = app.screen.query_one("#catalog-items", DataTable)
             assert search.region.height == 1
+            assert not results.show_header
+            assert (
+                results.region.y == search.region.y + search.region.height + 1
+            )
             search.value = "not found"
             await pilot.pause()
             assert results.row_count == 0
@@ -462,6 +466,15 @@ def test_catalog_search_add_colors_and_order():
             assert results.cursor_row == 0
             assert results.get_row_at(0)[0].plain == "Zucchini"
             await pilot.press("down")
+            assert results.cursor_row == 1
+            await pilot.press("up")
+            assert results.has_focus
+            assert results.cursor_row == 0
+            await pilot.press("up")
+            assert search.has_focus
+            assert search.value == "i"
+            await pilot.press("down", "down")
+            assert results.has_focus
             assert results.cursor_row == 1
             await pilot.press("enter")
             await app.workers.wait_for_complete()

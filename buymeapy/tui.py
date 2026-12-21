@@ -195,6 +195,14 @@ class CatalogSearchInput(Input):
             table.focus()
 
 
+class CatalogResultsTable(DataTable):
+    def action_cursor_up(self) -> None:
+        if self.cursor_row == 0:
+            self.screen.query_one("#catalog-search", Input).focus()
+        else:
+            super().action_cursor_up()
+
+
 class CatalogScreen(ModalScreen[str | None]):
     DEFAULT_CSS = """
     CatalogScreen { align: center middle; }
@@ -207,7 +215,7 @@ class CatalogScreen(ModalScreen[str | None]):
         padding: 0 1; border: none !important;
     }
     #catalog-search:focus { background: $surface-lighten-2; }
-    #catalog-items { height: 1fr; }
+    #catalog-items { height: 1fr; margin-top: 1; }
     #catalog-message { height: auto; }
     """
     BINDINGS = [
@@ -242,7 +250,9 @@ class CatalogScreen(ModalScreen[str | None]):
                 id="catalog-search",
                 compact=True,
             )
-            yield DataTable(id="catalog-items", cursor_type="row")
+            yield CatalogResultsTable(
+                id="catalog-items", cursor_type="row", show_header=False
+            )
             yield Static(id="catalog-message", markup=False)
 
     def on_mount(self) -> None:
