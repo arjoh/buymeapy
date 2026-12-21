@@ -1,0 +1,55 @@
+name: Authorize stable version
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version (major.minor.patch, without v)
+        required: true
+        type: string
+      expected_sha:
+        description: Full SHA of the reviewed main merge
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+concurrency:
+  group: stable-release
+  queue: max
+jobs:
+  tag:
+    if: github.repository == 'arjoh/buymeapy' && github.ref == 'refs/heads/main' && github.actor_id == '2103172' && github.triggering_actor == 'arjoh'
+    runs-on: ubuntu-latest
+    environment: release-tag
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Validate the release and push its protected tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          VERSION: ${{ inputs.version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test -n "$APP_SLUG"
+          test "$RELEASE_APP_BOT_LOGIN" = "$APP_SLUG[bot]"
+          python .github/release_tools.py authorize-creation --version "$VERSION" --expected-sha "$EXPECTED_SHA"
+          GH_TOKEN="$RELEASE_TOKEN" GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 git \
+            -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push origin "$EXPECTED_SHA:refs/tags/v$VERSION"
