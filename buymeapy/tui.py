@@ -7,6 +7,7 @@ from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.color import Color
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.events import Key, Resize
 from textual.screen import ModalScreen
@@ -48,6 +49,11 @@ class EditFields(Horizontal):
     EditFields > Vertical { height: auto; }
     EditFields > #edit-name-field { width: 2fr; margin-right: 1; }
     EditFields > #edit-amount-field { width: 1fr; }
+    EditFields Input {
+        height: 1; background: $surface-lighten-1;
+        padding: 0 1; border: none !important;
+    }
+    EditFields Input:focus { background: $surface-lighten-2; }
     EditFields.narrow { layout: vertical; }
     EditFields.narrow > Vertical { width: 100%; margin-right: 0; }
     """
@@ -101,6 +107,7 @@ class EditItemScreen(ModalScreen[None]):
                     yield EditNameInput(
                         value=self.item.name,
                         id="edit-name",
+                        compact=True,
                         select_on_focus=False,
                     )
                 with Vertical(id="edit-amount-field"):
@@ -108,9 +115,10 @@ class EditItemScreen(ModalScreen[None]):
                     yield Input(
                         value=self.item.amount,
                         id="edit-amount",
+                        compact=True,
                         select_on_focus=False,
                     )
-            yield Label("Color · applies to all lists")
+            yield Label("Color")
             yield ColorPalette(self.color_for_name(self.item.name))
             yield Static(id="edit-message", markup=False)
             with Horizontal(id="edit-actions"):
@@ -315,16 +323,23 @@ class ColorTile(Button):
         self.group_id = group_id
         self.selected = selected
         self.tooltip = GROUP_COLORS.get(group_id, "No color")
-        self.styles.background = GROUP_COLORS.get(group_id, "#3a3a3a")
+        background = Color.parse(GROUP_COLORS.get(group_id, "#3a3a3a"))
+        self.styles.background = background
+        self.styles.color = background.get_contrast_text(alpha=1)
         self.styles.background_tint = "transparent"
         self.styles.tint = "transparent"
         self.styles.text_style = "bold"
+        self.styles.line_pad = 0
         self.update_mark()
 
     def update_mark(self) -> None:
-        self.label = (
-            "✓" if self.selected else "×" if self.group_id == 0 else " "
-        )
+        if self.selected:
+            self.label = "✓" if 0 < self.size.width < 3 else "[✓]"
+        else:
+            self.label = "×" if self.group_id == 0 else " "
+
+    def on_resize(self, event: Resize) -> None:
+        self.update_mark()
 
 
 class ColorPalette(Grid):
@@ -422,7 +437,6 @@ class ColorPickerScreen(ModalScreen[int | None]):
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="color-panel"):
             yield Label(Text(f"Color · {self.product_name}"))
-            yield Label("Applies to this product across all lists.")
             yield ColorPalette(self.group_id)
             yield Static("× No color · ✓ Selected", id="color-hint")
             with Horizontal(id="color-actions"):

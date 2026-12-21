@@ -380,6 +380,7 @@ def test_terminal_resize_reflows_panes_and_keeps_unsaved_editor_input():
             name = app.screen.query_one("#edit-name", Input)
             amount = app.screen.query_one("#edit-amount", Input)
             assert name.region.y == amount.region.y
+            assert name.region.height == amount.region.height == 1
             assert name.region.width > amount.region.width
             name.value = "Unsaved name"
             await pilot.press(":")
@@ -503,7 +504,15 @@ def test_tui_group_edit_updates_catalog_and_resorts():
             assert neutral.region.width == 3
             assert selected.styles.background == Color.parse(GROUP_COLORS[7])
             assert neutral.styles.background == Color.parse("#3a3a3a")
-            assert str(selected.label) == "✓"
+            assert (
+                selected.styles.color
+                == selected.styles.background.get_contrast_text(alpha=1)
+            )
+            assert (
+                neutral.styles.color
+                == neutral.styles.background.get_contrast_text(alpha=1)
+            )
+            assert str(selected.label) == "[✓]"
             assert str(neutral.label) == "×"
             await pilot.click("#color-0")
             assert palette.group_id == 0
@@ -512,7 +521,7 @@ def test_tui_group_edit_updates_catalog_and_resorts():
             assert neutral.styles.background_tint.a == 0
             assert neutral.styles.tint.a == 0
             assert str(selected.label) == " "
-            assert str(neutral.label) == "✓"
+            assert str(neutral.label) == "[✓]"
             await pilot.click("#edit-save")
             await app.workers.wait_for_complete()
             assert not isinstance(app.screen, EditItemScreen)
