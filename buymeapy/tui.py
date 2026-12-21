@@ -513,7 +513,7 @@ class ShoppingApp(App):
         ("c", "open_catalog", "Catalog"),
         ("r", "refresh_items", "Refresh"),
         ("q", "quit", "Quit"),
-        Binding("ctrl+q", "quit", "Quit", show=False),
+        Binding("escape,ctrl+q", "quit", "Quit", show=False),
     ]
 
     def __init__(

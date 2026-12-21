@@ -878,7 +878,7 @@ def test_edit_rename_and_color_targets_new_product_and_retries_only_color():
     asyncio.run(run())
 
 
-def test_q_quits_outside_text_inputs():
+def test_quit_keys_and_escape_cancel_in_dialogs():
     from textual.widgets import DataTable, Input
 
     from buymeapy.tui import ShoppingApp
@@ -902,9 +902,15 @@ def test_q_quits_outside_text_inputs():
                 "q"
             )
             assert not quits
-            await pilot.press("escape", "q")
+            await pilot.press("escape")
+            assert not quits
+            await pilot.press("c", "escape")
+            assert not quits
+            await pilot.press("q")
             assert quits == [True]
-            await pilot.press("ctrl+q")
+            await pilot.press("escape")
             assert quits == [True, True]
+            await pilot.press("ctrl+q")
+            assert quits == [True, True, True]
 
     asyncio.run(run())
