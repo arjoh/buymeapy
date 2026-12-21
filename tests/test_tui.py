@@ -95,6 +95,64 @@ def test_select_add_and_check_items_with_keyboard():
     asyncio.run(run())
 
 
+def test_new_item_keyboard_navigation():
+    from textual.widgets import DataTable, Input
+
+    from buymeapy.tui import ShoppingApp
+
+    async def run():
+        client = ShoppingClient()
+        client.items_by_list["1"].append(Item(id=7, name="Tea"))
+        app = ShoppingApp(client, Credentials("test", "0000"))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            lists = app.query_one("#lists", DataTable)
+            items = app.query_one("#items", DataTable)
+            field = app.query_one("#new-item", Input)
+
+            # Enter opens the field even when the shopping lists have focus.
+            await pilot.press("enter")
+            assert field.has_focus
+            await pilot.press("a", "escape")
+            assert items.has_focus
+            assert field.value == "a"
+
+            # Down navigates through the rows and into the add field.
+            await pilot.press("down")
+            assert items.has_focus
+            assert items.cursor_row == 1
+            await pilot.press("down")
+            assert field.has_focus
+            await pilot.press("up")
+            assert items.has_focus
+            assert items.cursor_row == 1
+            assert field.value == "a"
+
+            # Enter from the table focuses the field, then submits its text.
+            await pilot.press("enter")
+            assert field.has_focus
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert field.value == ""
+            assert field.has_focus
+            assert client.items_by_list["1"][-1].name == "a"
+
+            # Empty lists also support the arrow-key navigation.
+            lists.focus()
+            await pilot.press("down")
+            await app.workers.wait_for_complete()
+            assert items.row_count == 0
+            items.focus()
+            await pilot.press("down")
+            assert field.has_focus
+            await pilot.press("up")
+            assert items.has_focus
+            await pilot.press("enter")
+            assert field.has_focus
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("unavailable", [False, True])
 def test_tui_does_not_save_unverified_credentials(unavailable):
     from textual.widgets import Static
