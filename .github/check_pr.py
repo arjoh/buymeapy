@@ -1,52 +1,36 @@
+"""Validate the release PR source and exercise the Git version policy."""
+
 import json
 import os
-import re
-import subprocess
-import tomllib
 from pathlib import Path
 
-
-def version_at(ref: str) -> tuple[int, int, int]:
-    project = subprocess.check_output(
-        ["git", "show", f"{ref}:pyproject.toml"], text=True
-    )
-    version = tomllib.loads(project)["project"]["version"]
-    match = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version)
-    if match is None:
-        raise SystemExit("Version must use major.minor.patch.")
-    major, minor, patch = match.groups()
-    return int(major), int(minor), int(patch)
+from git_version import build_version
 
 
-def check_pull_request(event: dict) -> None:
-    pull_request = event["pull_request"]
-    base = pull_request["base"]
-    head = pull_request["head"]
-    merged_version = version_at("HEAD")
-
+def check_pull_request(event):
+    pr = event["pull_request"]
+    base, head = pr["base"], pr["head"]
     if base["ref"] == "main":
         if (
             head["ref"] != "develop"
-            or head["repo"]["id"] != base["repo"]["id"]
+            or (head.get("repo") or {}).get("id") != base["repo"]["id"]
         ):
             raise SystemExit(
                 "Release PRs must use this repository's develop branch."
             )
-        # The initial stable baseline contains no package yet.
-        previous_project = subprocess.check_output(
-            ["git", "ls-tree", "--name-only", base["sha"], "pyproject.toml"],
-            text=True,
-        ).strip()
-        if previous_project and merged_version <= version_at(base["sha"]):
-            raise SystemExit(
-                "Release version must be higher than the version on main."
-            )
-        return
-
-    if base["ref"] != "develop":
+        version = build_version("main")
+        if "rc" not in version:
+            raise SystemExit("Expected an untagged release candidate.")
+    elif base["ref"] == "develop":
+        version = build_version("feature")
+        if "b" not in version or "+g" not in version:
+            raise SystemExit("Expected a development version.")
+    else:
         raise SystemExit("Development PRs must target develop.")
+    print(f"Git-derived version: {version}")
 
 
 if __name__ == "__main__":
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    check_pull_request(event)
+    check_pull_request(
+        json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    )

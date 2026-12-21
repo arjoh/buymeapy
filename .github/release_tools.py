@@ -4,41 +4,39 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import time
-import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from git_version import SHA, develop_parent, git, version_tags, version_tuple
 
-def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+REPO = "arjoh/buymeapy"
+OWNER = "arjoh"
+OWNER_ID = 2103172
+MAIN = "refs/heads/main"
 
 
 def gh(*args):
     return json.loads(subprocess.check_output(["gh", "api", *args], text=True))
 
 
-def version_at(ref):
-    data = git("show", f"{ref}:pyproject.toml")
-    return tomllib.loads(data)["project"]["version"]
-
-
-def version_tuple(version):
-    if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
-        raise ValueError(f"Not a stable release version: {version}")
-    return tuple(map(int, version.split(".")))
+def pages(endpoint):
+    return [
+        item for page in gh(endpoint, "--paginate", "--slurp") for item in page
+    ]
 
 
 def authorized(pr, repo, commit, develop_head):
     return (
         pr.get("merged") is True
         and pr.get("merge_commit_sha") == commit
-        and (pr.get("merged_by") or {}).get("login") == "arjoh"
+        and (pr.get("merged_by") or {}).get("login") == OWNER
+        and (pr.get("merged_by") or {}).get("id") == OWNER_ID
         and pr["base"]["ref"] == "main"
+        and (pr["base"].get("repo") or {}).get("full_name") == repo
         and pr["head"]["ref"] == "develop"
         and (pr["head"].get("repo") or {}).get("full_name") == repo
         and pr["head"]["sha"] == develop_head
@@ -50,57 +48,151 @@ def output(name, value):
         print(f"{name}={value}", file=out)
 
 
-def authorize():
-    repo = os.environ["GITHUB_REPOSITORY"]
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    sha = os.environ["GITHUB_SHA"]
-    if (
-        repo != "arjoh/buymeapy"
-        or os.environ["GITHUB_REF"] != "refs/heads/main"
-        or event.get("forced")
-        or event.get("created")
-        or event.get("deleted")
-        or event.get("after") != sha
+def live_main():
+    return gh(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
+
+
+def require_green_merge(sha):
+    head = develop_parent(sha)
+    candidates = pages(f"repos/{REPO}/commits/{sha}/pulls?per_page=100")
+    if not any(
+        authorized(gh(f"repos/{REPO}/pulls/{pr['number']}"), REPO, sha, head)
+        for pr in candidates
     ):
-        raise ValueError("Not a main release merge")
-    parents = git("show", "-s", "--format=%P", sha).split()
-    if len(parents) != 2 or parents[0] != event["before"]:
-        raise ValueError("An owner-approved merge commit is required")
-    before, develop_head = parents
-    release_pr = None
-    for attempt in range(6):
-        candidates = gh(f"repos/{repo}/commits/{sha}/pulls?per_page=100")
-        for candidate in candidates:
-            pr = gh(f"repos/{repo}/pulls/{candidate['number']}")
-            if authorized(pr, repo, sha, develop_head):
-                release_pr = pr
-                break
-        if release_pr:
-            break
-        time.sleep(5)
-    if not release_pr:
         raise ValueError("No matching owner-approved develop → main PR")
-    version = version_at(sha)
-    if version != version_at(develop_head):
-        raise ValueError("Release changed the development version")
-    version_tuple(version)
-    previous = ""
-    if git("ls-tree", "--name-only", before, "pyproject.toml"):
-        old = version_at(before)
-        if version_tuple(version) <= version_tuple(old):
-            raise ValueError("Release version did not increase")
-        previous = f"v{old}"
-        if git("rev-parse", f"{previous}^{{commit}}") != before:
-            raise ValueError("Previous stable tag does not match main")
+    runs = gh(
+        f"repos/{REPO}/actions/workflows/ci.yml/runs"
+        f"?event=push&branch=main&head_sha={sha}&per_page=100"
+    )["workflow_runs"]
+    if not runs:
+        raise ValueError("No main CI run found for the approved merge")
+    run = max(runs, key=lambda run: run["run_number"])
+    if run["head_sha"] != sha or run["conclusion"] != "success":
+        raise ValueError("Main CI must pass on the approved merge")
+    jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")[
+        "jobs"
+    ]
+    if not any(
+        job["name"] == "verify" and job["conclusion"] == "success"
+        for job in jobs
+    ):
+        raise ValueError("Required verify job did not pass")
+    return head
+
+
+def require_finished_release(version):
     tag = f"v{version}"
-    existing = git("tag", "--list", tag)
-    if existing and git("rev-parse", f"{tag}^{{commit}}") != sha:
-        raise ValueError("Release tag already points to another commit")
+    release = gh(f"repos/{REPO}/releases/tags/{tag}")
+    local = {}
+    for asset in release["assets"]:
+        digest = asset.get("digest") or ""
+        if not digest.startswith("sha256:"):
+            raise ValueError(f"{tag} has an asset without a SHA-256 digest")
+        local[asset["name"]] = digest.removeprefix("sha256:")
+    if (
+        release["draft"]
+        or release["prerelease"]
+        or release["tag_name"] != tag
+        or set(local) != dist_names(version)
+        or remote_pypi("pypi.org", version) != local
+    ):
+        raise ValueError(f"Previous stable release {tag} is incomplete")
+
+
+def remote_tag(tag):
+    return next(
+        (
+            ref["object"]
+            for ref in gh(f"repos/{REPO}/git/matching-refs/tags/{tag}")
+            if ref["ref"] == f"refs/tags/{tag}"
+        ),
+        None,
+    )
+
+
+def event_payload():
+    if os.environ["GITHUB_REPOSITORY"] != REPO:
+        raise ValueError("Unexpected repository")
+    return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+
+
+def creation_target(version, expected_sha, event):
+    tag = f"v{version}"
+    desired = version_tuple(version)
+    sender = event.get("sender") or {}
+    if (
+        os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"
+        or os.environ["GITHUB_REF"] != MAIN
+        or os.environ["GITHUB_ACTOR_ID"] != str(OWNER_ID)
+        or os.environ["GITHUB_TRIGGERING_ACTOR"] != OWNER
+        or sender.get("login") != OWNER
+        or sender.get("id") != OWNER_ID
+    ):
+        raise ValueError("Only arjoh may dispatch a release on main")
+    if (
+        not SHA.fullmatch(expected_sha)
+        or git("rev-parse", "HEAD") != expected_sha
+        or live_main() != expected_sha
+    ):
+        raise ValueError(
+            "The reviewed main SHA is required and must still be current"
+        )
+    tags = version_tags(expected_sha)
+    if not tags:
+        raise ValueError("The previous stable release is required")
+    previous, previous_sha = tags[-1]
+    if expected_sha == previous_sha or desired <= version_tuple(previous):
+        raise ValueError("Require a newer version and an untagged main merge")
+    if remote_tag(tag):
+        raise ValueError(f"Tag {tag} already exists")
+    require_green_merge(expected_sha)
+    require_finished_release(previous)
+    if remote_pypi("pypi.org", version):
+        raise ValueError(f"{version} already exists on PyPI")
+    # This is the last check before the non-forced push of the exact selected SHA.
+    if live_main() != expected_sha:
+        raise ValueError("Main advanced during tag validation")
+    return tag
+
+
+def authorize_tag():
+    event = event_payload()
+    tag = os.environ["GITHUB_REF_NAME"]
+    ref = f"refs/tags/{tag}"
+    sha = os.environ["GITHUB_SHA"]
+    sender = event.get("sender") or {}
+    release_bot = os.environ.get("RELEASE_APP_BOT_LOGIN")
+    if (
+        os.environ["GITHUB_EVENT_NAME"] != "push"
+        or os.environ["GITHUB_REF"] != ref
+        or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+        or not release_bot
+        or sender.get("login") != release_bot
+        or sender.get("type") != "Bot"
+        or event.get("ref") != ref
+        or event.get("after") != sha
+        or not event.get("created")
+        or event.get("forced")
+        or event.get("deleted")
+    ):
+        raise ValueError("Expected a protected tag push by the release app")
+    version = tag.removeprefix("v")
+    version_tuple(version)
+    obj = remote_tag(tag) if tag == f"v{version}" else None
+    if not obj or obj["sha"] != sha or obj["type"] != "commit":
+        raise ValueError("Tag does not point to the approved merge")
+    if git("rev-parse", "HEAD") != sha:
+        raise ValueError("Checked out commit does not match the tag")
+    tags = version_tags(live_main())
+    if len(tags) < 2 or tags[-1] != (version, sha):
+        raise ValueError("Tag must be the newest stable release on main")
+    previous, previous_sha = tags[-2]
+    head = require_green_merge(sha)
+    require_finished_release(previous)
     output("version", version)
     output("tag", tag)
-    output("previous", previous)
-    output("before", before)
-    output("develop_head", develop_head)
+    output("before", develop_parent(previous_sha))
+    output("develop_head", head)
 
 
 def notes(before, head, tag):
@@ -113,7 +205,7 @@ def notes(before, head, tag):
     for commit in git(
         "rev-list", "--reverse", f"{before}..{head}"
     ).splitlines():
-        for pr in gh(f"repos/{repo}/commits/{commit}/pulls?per_page=100"):
+        for pr in pages(f"repos/{repo}/commits/{commit}/pulls?per_page=100"):
             number = pr["number"]
             if (
                 number in seen
@@ -149,6 +241,13 @@ def notes(before, head, tag):
         f"**Full changelog:** https://github.com/{repo}/compare/{before}...{tag}"
     ]
     Path("bundle/release-notes.md").write_text("\n".join(lines) + "\n")
+
+
+def dist_names(version):
+    return {
+        f"buymeapy-{version}-py3-none-any.whl",
+        f"buymeapy-{version}.tar.gz",
+    }
 
 
 def hashes(folder):
@@ -212,8 +311,12 @@ def verify_pypi(version, test):
     raise ValueError("Publication incomplete")
 
 
-def manifest():
+def manifest(version):
     files = hashes("bundle/dist")
+    if set(files) != dist_names(version):
+        raise ValueError(
+            "Distribution filenames do not match the authorized version"
+        )
     Path("bundle/SHA256SUMS").write_text(
         "".join(f"{digest}  {name}\n" for name, digest in files.items())
     )
@@ -224,7 +327,8 @@ def main():
     parser.add_argument(
         "command",
         choices=[
-            "authorize",
+            "authorize-tag",
+            "authorize-creation",
             "notes",
             "manifest",
             "prepare-pypi",
@@ -232,17 +336,21 @@ def main():
         ],
     )
     parser.add_argument("--version")
+    parser.add_argument("--expected-sha")
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--before")
     parser.add_argument("--head")
     parser.add_argument("--tag")
     args = parser.parse_args()
-    if args.command == "authorize":
-        authorize()
+    if args.command == "authorize-tag":
+        authorize_tag()
+    elif args.command == "authorize-creation":
+        tag = creation_target(args.version, args.expected_sha, event_payload())
+        output("tag", tag)
     elif args.command == "notes":
         notes(args.before, args.head, args.tag)
     elif args.command == "manifest":
-        manifest()
+        manifest(args.version)
     elif args.command == "prepare-pypi":
         prepare_pypi(args.version, args.test)
     else:

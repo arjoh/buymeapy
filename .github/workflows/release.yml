@@ -1,7 +1,7 @@
 name: Stable release
 on:
   push:
-    branches: [main]
+    tags: ['v*']
 permissions:
   contents: read
 concurrency:
@@ -14,39 +14,45 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
+      checks: read
     outputs:
       version: ${{ steps.authorization.outputs.version }}
       tag: ${{ steps.authorization.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Require an owner-approved release merge
+      - name: Verify the protected tag and approved main merge
         id: authorization
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python .github/release_tools.py authorize
+          RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+        run: python .github/release_tools.py authorize-tag
       - name: Find the existing artifact for this run
         id: prior
         env:
           GH_TOKEN: ${{ github.token }}
-          ARTIFACT: release-${{ github.sha }}
+          ARTIFACT: release-${{ github.ref_name }}-${{ github.sha }}
         run: |
           found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$ARTIFACT\" and .expired == false) | .id")
           echo "found=$found" >> "$GITHUB_OUTPUT"
       - if: steps.prior.outputs.found != ''
         uses: actions/download-artifact@v5
         with:
-          name: release-${{ github.sha }}
+          name: release-${{ github.ref_name }}-${{ github.sha }}
           path: bundle
       - if: steps.prior.outputs.found == ''
-        run: pipx install poetry==2.5.2
+        run: |
+          pipx install poetry==2.5.2
+          pipx inject poetry 'poetry-dynamic-versioning[plugin]==1.10.0'
       - if: steps.prior.outputs.found == ''
+        env:
+          VERSION: ${{ steps.authorization.outputs.version }}
         run: bash .github/build_dist.sh
       - name: Generate development PR release notes
         if: steps.prior.outputs.found == ''
@@ -59,7 +65,7 @@ jobs:
       - if: steps.prior.outputs.found == ''
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ github.sha }}
+          name: release-${{ github.ref_name }}-${{ github.sha }}
           path: bundle/
           if-no-files-found: error
           retention-days: 90
@@ -69,23 +75,19 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: github-release
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          name: release-${{ github.sha }}
+          name: release-${{ github.ref_name }}-${{ github.sha }}
           path: bundle
-      - uses: actions/create-github-app-token@v2
-        id: app
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
       - env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
         run: python .github/github_release.py draft "$TAG"
 
@@ -101,11 +103,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          name: release-${{ github.sha }}
+          name: release-${{ github.ref_name }}-${{ github.sha }}
           path: bundle
       - name: Check existing PyPI files
         id: pending
@@ -124,23 +126,19 @@ jobs:
     needs: [build, pypi]
     runs-on: ubuntu-latest
     environment: github-release
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          name: release-${{ github.sha }}
+          name: release-${{ github.ref_name }}-${{ github.sha }}
           path: bundle
-      - uses: actions/create-github-app-token@v2
-        id: app
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
       - env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
