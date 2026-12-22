@@ -1,6 +1,11 @@
 from dataclasses import dataclass
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from ._resource_ids import validate_resource_id
+
+ResourceId = Annotated[int | str, BeforeValidator(validate_resource_id)]
 
 
 @dataclass(frozen=True, repr=False)
@@ -10,7 +15,7 @@ class Credentials:
 
 
 class ShoppingList(BaseModel):
-    id: int | str
+    id: ResourceId
     name: str
     items_purchased: int = 0
     items_not_purchased: int = 0
@@ -19,7 +24,7 @@ class ShoppingList(BaseModel):
 class Item(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    id: int | str
+    id: ResourceId
     name: str = Field(validation_alias="title")
     amount: str = ""
     purchased: bool = Field(False, validation_alias="is_purchased")

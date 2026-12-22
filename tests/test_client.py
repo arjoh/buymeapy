@@ -1,20 +1,46 @@
 import asyncio
 import json
+import re
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 
-from buymeapy import Client, Credentials, ShoppingList, UpstreamError
+from buymeapy import (
+    ID_PATTERN,
+    Client,
+    Credentials,
+    Item,
+    ShoppingList,
+    UpstreamError,
+)
 from buymeapy.aio import Client as AsyncClient
 
 CREDENTIALS = Credentials("test-account", "0000")
 
 
-def test_sync_client_supports_all_operations():
+@pytest.mark.parametrize("client_class", [Client, AsyncClient])
+@pytest.mark.parametrize(
+    ("list_id", "item_id"),
+    [
+        (42, 7),
+        ("0042", "0007"),
+        ("List-AbC_42", "Item-XyZ_7"),
+        ("List.42", "00.Item.7"),
+        (".L", "I."),
+        ("L" * 128, "I" * 128),
+    ],
+)
+def test_both_clients_support_list_and_item_ids(
+    client_class, list_id, item_id
+):
     requests = []
+    list_path = f"/lists/{list_id}".encode()
+    items_path = list_path + b"/items"
+    item_path = items_path + f"/{item_id}".encode()
 
     def respond(request):
-        path = request.url.path
+        path = request.url.raw_path
         body = json.loads(request.content) if request.content else None
         requests.append((request.method, path, body))
         assert request.url.host == "api.buymeapie.com"
@@ -23,44 +49,57 @@ def test_sync_client_supports_all_operations():
             == "Basic dGVzdC1hY2NvdW50OjAwMDA="
         )
         assert "cookie" not in request.headers
-        if (request.method, path) == ("GET", "/lists"):
-            return httpx2.Response(200, json=[{"id": 42, "name": "Groceries"}])
-        if path == "/lists":
-            return httpx2.Response(201, json={"id": 42, "name": "Groceries"})
-        if path == "/lists/42/items" and request.method == "GET":
+        if (request.method, path) == ("GET", b"/lists"):
+            return httpx2.Response(
+                200, json=[{"id": list_id, "name": "Groceries"}]
+            )
+        if path == b"/lists":
+            return httpx2.Response(
+                201, json={"id": list_id, "name": "Groceries"}
+            )
+        if path == items_path and request.method == "GET":
             return httpx2.Response(
                 200,
                 json=[
-                    {"id": 7, "title": "Coffee", "updated_at": 123},
+                    {"id": item_id, "title": "Coffee", "updated_at": 123},
                     {"id": 8, "title": "Tea", "deleted": True},
                 ],
             )
-        if path == "/lists/42/items" and request.method == "POST":
-            return httpx2.Response(201, json={"id": 7, **body})
+        if path == items_path and request.method == "POST":
+            return httpx2.Response(201, json={"id": item_id, **body})
         return httpx2.Response(204)
 
-    client = Client(httpx2.MockTransport(respond))
-    assert client.lists(CREDENTIALS) == [ShoppingList(id=42, name="Groceries")]
-    shopping_list = client.create_list(CREDENTIALS, "Groceries")
-    item = client.add_item(CREDENTIALS, shopping_list.id, "Coffee", "1")
-    assert item.id == 7
-    items = client.items(CREDENTIALS, shopping_list.id)
+    client = client_class(httpx2.MockTransport(respond))
+
+    def call(method, *args):
+        result = method(CREDENTIALS, *args)
+        return asyncio.run(result) if client_class is AsyncClient else result
+
+    assert re.fullmatch(ID_PATTERN, str(list_id))
+    assert re.fullmatch(ID_PATTERN, str(item_id))
+    lists = call(client.lists)
+    assert lists[0].id == list_id
+    shopping_list = call(client.create_list, "Groceries")
+    assert shopping_list.id == list_id
+    item = call(client.add_item, shopping_list.id, "Coffee", "1")
+    assert item.id == item_id
+    items = call(client.items, shopping_list.id)
     assert [entry.id for entry in items] == [item.id]
     assert items[0].updated_at == 123
     assert (
-        client.replace_item(
-            CREDENTIALS, shopping_list.id, item.id, "Coffee", "2", True
+        call(
+            client.replace_item, shopping_list.id, item.id, "Coffee", "2", True
         )
         is None
     )
-    client.delete_item(CREDENTIALS, shopping_list.id, item.id)
-    client.delete_list(CREDENTIALS, shopping_list.id)
+    call(client.delete_item, shopping_list.id, item.id)
+    call(client.delete_list, shopping_list.id)
 
     assert requests == [
-        ("GET", "/lists", None),
+        ("GET", b"/lists", None),
         (
             "POST",
-            "/lists",
+            b"/lists",
             {
                 "name": "Groceries",
                 "items_purchased": 0,
@@ -69,17 +108,17 @@ def test_sync_client_supports_all_operations():
         ),
         (
             "POST",
-            "/lists/42/items",
+            items_path,
             {"title": "Coffee", "amount": "1", "is_purchased": False},
         ),
-        ("GET", "/lists/42/items", None),
+        ("GET", items_path, None),
         (
             "PUT",
-            "/lists/42/items/7",
+            item_path,
             {"title": "Coffee", "amount": "2", "is_purchased": True},
         ),
-        ("DELETE", "/lists/42/items/7", None),
-        ("DELETE", "/lists/42", None),
+        ("DELETE", item_path, None),
+        ("DELETE", list_path, None),
     ]
 
 
@@ -173,10 +212,40 @@ def test_both_clients_map_direct_request_errors(
     )
 
 
-def test_invalid_resource_id_is_rejected_before_request():
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        ".",
+        "..",
+        "bad/id",
+        "bad\\id",
+        "bad?id",
+        "bad#id",
+        "bad%2Fid",
+        "bad%252fid",
+        "%2E",
+        "bad id",
+        "café",
+        "id\n",
+        "a" * 129,
+    ],
+)
+def test_invalid_resource_id_is_rejected_by_both_clients_and_models(value):
     def respond(request):
         pytest.fail("Invalid IDs must be rejected before making a request")
 
-    client = Client(httpx2.MockTransport(respond))
+    transport = httpx2.MockTransport(respond)
+    assert not re.fullmatch(ID_PATTERN, value)
     with pytest.raises(ValueError, match="Invalid Buy Me a Pie resource ID"):
-        client.items(CREDENTIALS, "bad/id")
+        Client(transport).items(CREDENTIALS, value)
+    with pytest.raises(ValueError, match="Invalid Buy Me a Pie resource ID"):
+        asyncio.run(AsyncClient(transport).delete_item(CREDENTIALS, 42, value))
+    with pytest.raises(
+        ValidationError, match="Invalid Buy Me a Pie resource ID"
+    ):
+        ShoppingList(id=value, name="Groceries")
+    with pytest.raises(
+        ValidationError, match="Invalid Buy Me a Pie resource ID"
+    ):
+        Item(id=value, title="Coffee")
