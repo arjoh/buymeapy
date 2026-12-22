@@ -60,6 +60,14 @@ Both clients expose `lists`, `create_list`, `delete_list`, `items`, `add_item`,
 Auth directly to `api.buymeapie.com`. Use `replace_item()` to update an item
 or mark it purchased.
 
+List and item IDs are opaque and case-sensitive. Both clients accept integer IDs
+and preserve string IDs exactly, including leading zeros and periods. In string
+IDs, the supported characters are ASCII letters, digits, underscores, hyphens,
+and periods. Empty IDs, standalone `.` and `..`, slashes, percent escapes, other
+URL delimiters, whitespace, and non-ASCII characters are unsupported. The client
+retains its 128-character limit while the upstream maximum remains unverified.
+`buymeapy.ID_PATTERN` continues to expose the supported string pattern.
+
 Use `credentials_are_valid(credentials)` for a standalone login check. It
 returns `True` for accepted credentials and `False` for rejected credentials.
 Await the method with the async client. If you previously passed

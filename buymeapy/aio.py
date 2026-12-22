@@ -1,4 +1,3 @@
-import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import quote
@@ -6,19 +5,13 @@ from urllib.parse import quote
 import httpx2
 from pydantic import TypeAdapter, ValidationError
 
+from ._resource_ids import ID_PATTERN as ID_PATTERN
+from ._resource_ids import resource_id_segment
 from .models import CatalogItem, Credentials, Item, ShoppingList, UpstreamError
 
 BASE_URL = "https://api.buymeapie.com"
 WEB_ORIGIN = "https://app.buymeapie.com"
 LOGIN_URL = f"{WEB_ORIGIN}/bauth"
-ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
-
-
-def _resource_id(value: int | str) -> str:
-    resource_id = str(value)
-    if not re.fullmatch(ID_PATTERN, resource_id):
-        raise ValueError(f"Invalid Buy Me a Pie resource ID: {resource_id!r}")
-    return resource_id
 
 
 def _catalog_path(name: str) -> str:
@@ -124,14 +117,14 @@ class Client:
     async def delete_list(
         self, credentials: Credentials, list_id: int | str
     ) -> None:
-        list_id = _resource_id(list_id)
+        list_id = resource_id_segment(list_id)
         async with self.session(credentials) as client:
             await self.request(client, "DELETE", f"/lists/{list_id}")
 
     async def items(
         self, credentials: Credentials, list_id: int | str
     ) -> list[Item]:
-        list_id = _resource_id(list_id)
+        list_id = resource_id_segment(list_id)
         async with self.session(credentials) as client:
             response = await self.request(
                 client, "GET", f"/lists/{list_id}/items"
@@ -216,7 +209,7 @@ class Client:
         *,
         group_id: int | None = None,
     ) -> Item:
-        list_id = _resource_id(list_id)
+        list_id = resource_id_segment(list_id)
         payload = {"title": name, "amount": amount, "is_purchased": False}
         if group_id is not None:
             payload["group_id"] = _validate_group_id(group_id)
@@ -241,8 +234,8 @@ class Client:
         group_id: int | None = None,
     ) -> Item | None:
         """Update an item and return the upstream record if supplied."""
-        list_id = _resource_id(list_id)
-        item_id = _resource_id(item_id)
+        list_id = resource_id_segment(list_id)
+        item_id = resource_id_segment(item_id)
         payload = {"title": name, "amount": amount, "is_purchased": purchased}
         if group_id is not None:
             payload["group_id"] = _validate_group_id(group_id)
@@ -258,8 +251,8 @@ class Client:
     async def delete_item(
         self, credentials: Credentials, list_id: int | str, item_id: int | str
     ) -> None:
-        list_id = _resource_id(list_id)
-        item_id = _resource_id(item_id)
+        list_id = resource_id_segment(list_id)
+        item_id = resource_id_segment(item_id)
         async with self.session(credentials) as client:
             await self.request(
                 client, "DELETE", f"/lists/{list_id}/items/{item_id}"
